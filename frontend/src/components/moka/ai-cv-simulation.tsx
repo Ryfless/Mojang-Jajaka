@@ -1,5 +1,5 @@
 import { FileText } from 'lucide-react'
-import { Alert, Badge, Button, Panel, Text } from './ui'
+import { Alert, Button, Panel, Text } from './ui'
 
 const criteria = [
   { name: 'Pengalaman organisasi dan kepanitiaan', score: 82, weight: 25 },
@@ -20,12 +20,14 @@ export default function AICVSimulation({
   return (
     <>
       <Panel>
-        <div className="mb-4 flex items-center gap-3">
-          <FileText size={21} className="text-brand" />
-          <Text as="h2" className="font-serif text-xl">
-            Ringkasan CV
-          </Text>
-          <Badge>Contoh dummy</Badge>
+        <div className="mb-4 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <FileText size={21} className="text-brand" />
+            <Text as="h2" className="font-serif text-xl">
+              Ringkasan CV
+            </Text>
+          </div>
+          <Text className="text-xs text-muted">Contoh dummy</Text>
         </div>
         <Alert className="mb-5 !text-xs">
           AI belum terintegrasi. Konten berikut merupakan contoh ilustratif untuk menunjukkan bentuk
@@ -44,11 +46,11 @@ export default function AICVSimulation({
         </Button>
       </Panel>
       <Panel>
-        <div className="mb-3 flex flex-wrap items-center gap-3">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
           <Text as="h2" className="font-serif text-xl">
             Kesesuaian CV dengan Kriteria Panitia
           </Text>
-          <Badge>Simulasi</Badge>
+          <Text className="text-xs text-muted">Simulasi</Text>
         </div>
         <Text className="text-xs leading-7 text-muted">
           Analisis AI nantinya mengacu pada kriteria dan bobot yang ditetapkan panitia. Kriteria

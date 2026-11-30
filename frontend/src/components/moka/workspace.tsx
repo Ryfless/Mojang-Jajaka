@@ -115,6 +115,8 @@ function WorkspaceContent({ committee = false }: { committee?: boolean }) {
                   applications: result.applications ?? current.applications,
                   documents: result.documents ?? current.documents,
                   reviewHistory: result.reviewHistory ?? current.reviewHistory,
+                  selectionResultViewed:
+                    result.selectionResultViewed ?? current.selectionResultViewed,
                   serverTime: result.serverTime,
                 }
               : current,
@@ -680,7 +682,7 @@ function WorkspaceContent({ committee = false }: { committee?: boolean }) {
         </main>
         <footer className="flex flex-wrap justify-between gap-3 border-t border-line px-6 pb-24 pt-5 text-[9px] text-muted sm:px-9 sm:pb-7">
           <Text>© {eventYear} MOKA Kabupaten Bogor</Text>
-          <Text>Berakar pada budaya. Berdaya untuk Bogor.</Text>
+          {page === 'dashboard' && <Text>Berakar pada budaya. Berdaya untuk Bogor.</Text>}
         </footer>
       </div>
       <Assistant />

@@ -47,7 +47,7 @@ import {
 } from './ui'
 import { dateLabel, type ParticipantProps } from './types'
 import FilePreview from './file-preview'
-import SelectionResult from './selection-result'
+import SelectionResult, { FoldedHandsIcon } from './selection-result'
 import ProfilePicture from './profile-picture'
 import ProfilePhotoEditor from './profile-photo-editor'
 import { useServerClock } from './use-server-clock'
@@ -58,7 +58,7 @@ export function PageTitle({
   description,
   children,
 }: {
-  eyebrow: string
+  eyebrow?: string
   title: string
   description?: string
   children?: React.ReactNode
@@ -66,9 +66,11 @@ export function PageTitle({
   return (
     <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
       <div>
-        <Text className="mb-2 text-[10px] font-semibold uppercase tracking-[0.17em] text-brand">
-          {eyebrow}
-        </Text>
+        {eyebrow && (
+          <Text className="mb-2 text-[10px] font-semibold uppercase tracking-[0.17em] text-brand">
+            {eyebrow}
+          </Text>
+        )}
         <Text as="h1" className="font-serif text-3xl leading-tight tracking-tight sm:text-4xl">
           {title}
         </Text>
@@ -81,20 +83,28 @@ export function PageTitle({
   )
 }
 
-export function ScheduleCard({ schedule }: { schedule: Interview }) {
+export function ScheduleCard({
+  schedule,
+  showStatusBadge = true,
+}: {
+  schedule: Interview
+  showStatusBadge?: boolean
+}) {
   return (
     <Panel>
       <div className="mb-5 flex items-center justify-between gap-4">
         <Text as="h3" className="font-serif text-xl">
           Jadwal interview
         </Text>
-        <Badge status={schedule.status ?? 'draft'}>
-          {schedule.status === 'published'
-            ? 'Terpublikasi'
-            : schedule.status === 'cancelled'
-              ? 'Dibatalkan'
-              : 'Draft'}
-        </Badge>
+        {showStatusBadge && (
+          <Badge status={schedule.status ?? 'draft'}>
+            {schedule.status === 'published'
+              ? 'Terpublikasi'
+              : schedule.status === 'cancelled'
+                ? 'Dibatalkan'
+                : 'Draft'}
+          </Badge>
+        )}
       </div>
       <div className="space-y-4 text-sm">
         <div className="flex gap-3">
@@ -185,11 +195,17 @@ function DocumentUpload({
           <Text className="mt-1.5 text-xs leading-6 text-muted">{type.description}</Text>
         </div>
       </div>
-      <div className="mb-3">
-        <Badge status={doc?.reviewStatus || 'draft'}>
-          {doc ? documentStatusLabels[doc.reviewStatus || 'uploaded'] : 'Belum diunggah'}
-        </Badge>
-      </div>
+      <Text
+        className={`mb-3 text-xs font-medium ${
+          doc?.reviewStatus === 'received'
+            ? 'text-success'
+            : doc
+              ? 'text-gold-dark'
+              : 'text-muted'
+        }`}
+      >
+        {doc ? documentStatusLabels[doc.reviewStatus || 'uploaded'] : 'Belum diunggah'}
+      </Text>
       {doc && (
         <div className="mb-3 flex flex-wrap items-center gap-2 overflow-hidden rounded-lg bg-canvas px-3 py-2.5">
           <FileText size={15} className="shrink-0 text-brand" />
@@ -265,6 +281,7 @@ export default function ParticipantViews(props: ParticipantProps) {
   const now = useServerClock(data.serverTime)
   const regClosed = registrationIsClosed(data.settings, now)
   const resultsOpen = selectionIsOpen(data.settings, now)
+  const hasSelectionResult = resultsOpen && ['accepted', 'rejected'].includes(status)
   const locked = status !== 'draft' || regClosed
   const canUpdateDocs = status === 'draft' && !regClosed
   const [busy, setBusy] = useState(false)
@@ -276,6 +293,9 @@ export default function ParticipantViews(props: ParticipantProps) {
   const requiredTypes = documentTypes.filter((type) => type.required)
   const getDoc = (key: string) => data.documents.find((doc) => doc.kind === key)
   const count = requiredTypes.filter((type) => getDoc(type.key)).length
+  const reviewedCount = requiredTypes.filter(
+    (type) => getDoc(type.key)?.reviewStatus === 'received',
+  ).length
   const cvTemplateUrl = templateURL(data.settings.cvTemplate, cvTemplateDummyURL)
 
   const profileComplete = !!(
@@ -331,208 +351,383 @@ export default function ParticipantViews(props: ParticipantProps) {
 
   if (page === 'dashboard') {
     const primaryInterview = data.interviews[0]
+    const physicalInfoBox = (
+      <div className="flex gap-3 rounded-xl border border-gold/25 bg-gold/5 p-5">
+        <Info size={19} className="mt-0.5 shrink-0 text-gold-dark" />
+        <div>
+          <Text className="text-xs font-semibold text-ink">
+            Informasi tahap berikutnya & berkas fisik
+          </Text>
+          <Text className="mt-2 text-xs leading-6 text-muted">
+            {profile.category
+              ? `Paket ${profile.category} menggunakan map warna ${profile.category === 'Mojang' ? 'merah' : 'biru'}. `
+              : ''}
+            {data.settings.physicalNote ||
+              'Jadwal interview akan muncul otomatis apabila kamu dinyatakan lolos administrasi dan jadwal dipublikasikan oleh panitia.'}
+          </Text>
+        </div>
+      </div>
+    )
+    const compactProfileSummaryCard = (
+      <Panel>
+        <div className="mb-4 flex items-center gap-2">
+          <UserRound size={18} className="text-brand" />
+          <Text as="h3" className="font-serif text-xl">
+            Ringkasan data diri
+          </Text>
+        </div>
+        <dl className="grid grid-cols-2 gap-x-4 gap-y-3.5 text-xs">
+          <div>
+            <dt className="text-[10px] text-muted">Kategori</dt>
+            <dd className="mt-1 font-medium">{profile.category || 'Peserta'}</dd>
+          </div>
+          <div>
+            <dt className="text-[10px] text-muted">Tinggi & berat badan</dt>
+            <dd className="mt-1 font-medium">
+              {profile.height || '-'} cm · {profile.weight || '-'} kg
+            </dd>
+          </div>
+          <div>
+            <dt className="text-[10px] text-muted">Kecamatan</dt>
+            <dd className="mt-1 font-medium">{profile.district || '-'}</dd>
+          </div>
+          <div>
+            <dt className="text-[10px] text-muted">Tanggal kirim</dt>
+            <dd className="mt-1 font-medium">{dateLabel(application?.submittedAt)}</dd>
+          </div>
+        </dl>
+        <Button
+          variant="ghost"
+          className="mt-4 !min-h-7 !px-0 !text-xs"
+          onClick={() => navigate('profile')}
+        >
+          Lihat profil saya
+          <ArrowRight size={14} />
+        </Button>
+      </Panel>
+    )
+    const fullProfileSummaryCard = (
+      <Panel className="flex flex-col justify-between">
+        <div>
+          <div className="mb-5 flex items-center gap-2">
+            <UserRound size={18} className="text-brand" />
+            <Text as="h3" className="font-serif text-xl">
+              Ringkasan data diri
+            </Text>
+          </div>
+          <dl className="grid grid-cols-2 gap-x-5 gap-y-4 text-xs">
+            <div>
+              <dt className="text-[10px] text-muted">Nama lengkap</dt>
+              <dd className="mt-1 font-medium">{profile.fullName || data.user.name}</dd>
+            </div>
+            <div>
+              <dt className="text-[10px] text-muted">Kategori</dt>
+              <dd className="mt-1 font-medium">{profile.category || '-'}</dd>
+            </div>
+            <div>
+              <dt className="text-[10px] text-muted">Email akun</dt>
+              <dd className="mt-1 break-all font-medium">{data.user.email}</dd>
+            </div>
+            <div>
+              <dt className="text-[10px] text-muted">Nomor telepon</dt>
+              <dd className="mt-1 font-medium">{profile.phone || '-'}</dd>
+            </div>
+            <div>
+              <dt className="text-[10px] text-muted">Tanggal lahir</dt>
+              <dd className="mt-1 font-medium">
+                {profile.birthDate ? dateLabel(profile.birthDate) : '-'}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-[10px] text-muted">Tinggi & berat badan</dt>
+              <dd className="mt-1 font-medium">
+                {profile.height || '-'} cm · {profile.weight || '-'} kg
+              </dd>
+            </div>
+            <div>
+              <dt className="text-[10px] text-muted">Pendidikan / aktivitas</dt>
+              <dd className="mt-1 font-medium">{profile.education || '-'}</dd>
+            </div>
+            <div>
+              <dt className="text-[10px] text-muted">Kecamatan</dt>
+              <dd className="mt-1 font-medium">{profile.district || '-'}</dd>
+            </div>
+            <div className="col-span-2">
+              <dt className="text-[10px] text-muted">Alamat domisili</dt>
+              <dd className="mt-1 font-medium leading-6">{profile.address || '-'}</dd>
+            </div>
+            <div className="col-span-2">
+              <dt className="text-[10px] text-muted">Tanggal kirim pendaftaran</dt>
+              <dd className="mt-1 font-medium">{dateLabel(application?.submittedAt, true)}</dd>
+            </div>
+          </dl>
+        </div>
+        <Button
+          variant="ghost"
+          className="mt-5 !min-h-7 !justify-start !px-0 !text-xs"
+          onClick={() => navigate('profile')}
+        >
+          Lihat profil saya
+          <ArrowRight size={14} />
+        </Button>
+      </Panel>
+    )
+
     return (
       <>
         <PageTitle
-          eyebrow="Ruang peserta"
+          eyebrow={
+            hasSelectionResult
+              ? 'Ruang peserta · Pengumuman seleksi'
+              : 'Ruang peserta · Verifikasi berkas'
+          }
           title={`Sampurasun, ${data.user.name.split(' ')[0]}.`}
-          description="Pantau proses verifikasi administrasi, tinjau berkas pendaftaranmu, serta buka hasil seleksi saat waktunya tiba."
+          description={
+            hasSelectionResult
+              ? 'Hasil seleksi administrasi telah tersedia. Buka kartu pengumuman untuk melihat keputusan resmi beserta informasi tahap selanjutnya.'
+              : 'Pendaftaranmu sedang ditinjau oleh panitia. Pantau progres pemeriksaan berkas dan jadwal pembukaan hasil di halaman ini.'
+          }
         />
-        <SelectionResult data={data} />
-        <div className="mb-7 grid gap-5 lg:grid-cols-[1.65fr_1fr]">
-          <div className="relative overflow-hidden rounded-xl bg-cocoa p-7 text-ivory sm:p-8">
-            <div className="absolute -right-12 -top-12 size-56 rounded-full border border-gold/15" />
-            <div className="absolute -right-4 -top-4 size-40 rounded-full border border-gold/15" />
-            <Text className="text-[10px] tracking-[0.17em] text-champagne/80">
-              PENDAFTARAN MOJANG JAJAKA
-            </Text>
-            <Text as="h2" className="mt-5 font-serif text-3xl">
-              Pendaftaranmu telah tercatat.
-            </Text>
-            <Text className="mt-3 max-w-md text-xs leading-7 text-ivory/85">
-              Seluruh data dan berkas yang kamu kirim sudah terkunci untuk pemeriksaan panitia.
-              Kamu tetap dapat meninjau dan mengunduh dokumenmu kapan saja.
-            </Text>
-            <Button
-              className="mt-6 !border-champagne !bg-champagne !text-cocoa hover:!bg-ivory"
-              onClick={() => navigate('status')}
-            >
-              Lihat status & verifikasi
-              <ArrowRight size={16} />
-            </Button>
-            <Text className="mt-6 text-[10px] text-champagne/80">
-              {data.settings.registrationNote ||
-                'Periode pendaftaran aktif menunggu konfirmasi panitia.'}
-            </Text>
-          </div>
-          <Panel className="flex flex-col justify-between">
-            <div>
-              <div className="mb-5 flex items-center justify-between">
-                <Text className="text-xs font-medium text-muted">Status administrasi</Text>
-                <ShieldCheck size={19} className="text-brand" />
-              </div>
-              <Badge status={status}>{statusLabels[status]}</Badge>
-              <Text as="h3" className="mt-5 font-serif text-2xl">
-                {status === 'accepted'
-                  ? 'Lolos tahap administrasi.'
-                  : status === 'rejected'
-                    ? 'Belum lolos administrasi.'
-                    : 'Sedang dalam verifikasi.'}
-              </Text>
-              <Text className="mt-3 text-xs leading-7 text-muted">
-                {status === 'accepted'
-                  ? 'Selamat! Kamu memenuhi persyaratan administrasi. Pantau kartu hasil seleksi di atas.'
-                  : status === 'rejected'
-                    ? application?.reviewNote ||
-                      'Terima kasih telah mendaftar. Periksa catatan keputusan panitia di menu Status & verifikasi.'
-                    : 'Panitia sedang meninjau kelengkapan data dan seluruh berkas yang telah dikirim.'}
-              </Text>
-            </div>
-            <Button
-              variant="ghost"
-              className="mt-5 !justify-start !px-0 !text-xs"
-              onClick={() => navigate('status')}
-            >
-              Lihat perkembangan
-              <ArrowRight size={14} />
-            </Button>
-          </Panel>
-        </div>
-        <Panel className="mb-7">
-          <Text as="h3" className="mb-6 text-sm font-semibold">
-            Langkah pendaftaranmu
-          </Text>
-          <Stepper current={['accepted', 'rejected'].includes(status) ? 3 : 2} />
-        </Panel>
-        <div className="grid gap-6 xl:grid-cols-[1.25fr_1fr]">
-          <Panel>
-            <div className="mb-5 flex items-center justify-between gap-3">
-              <div>
-                <Text as="h3" className="font-serif text-xl">
-                  Berkas pendaftaranmu
-                </Text>
-                <Text className="mt-1 text-xs text-muted">
-                  Tersimpan dalam mode baca saja (read-only).
-                </Text>
-              </div>
-              <span className="text-xs font-medium text-brand">
-                {count} / {requiredTypes.length} lengkap
-              </span>
-            </div>
-            <progress
-              max={requiredTypes.length}
-              value={count}
-              className="mb-5 h-1.5 w-full accent-brand"
-            />
-            <div className="space-y-0">
-              {uploadDocumentTypes.map((type) => {
-                const doc = getDoc(type.key)
-                if (!doc && !type.required) return null
-                return (
-                  <div
-                    key={type.key}
-                    className="flex flex-wrap items-center gap-3 border-b border-line/65 py-3 last:border-0"
-                  >
-                    {doc ? (
-                      <CheckCircle2 size={16} className="shrink-0 text-success" />
-                    ) : (
-                      <span className="size-4 shrink-0 rounded-full border border-line" />
-                    )}
-                    <div className="min-w-0 flex-1">
-                      <Text className="text-xs font-medium">{type.name}</Text>
-                      <Text className="mt-0.5 truncate text-[10px] text-muted">
-                        {doc
-                          ? `${doc.originalName || doc.filename} · ${documentStatusLabels[doc.reviewStatus || 'uploaded']}`
-                          : 'Belum diunggah'}
-                      </Text>
+
+        {!hasSelectionResult ? (
+          <>
+            <div className="mb-7 grid gap-5 lg:grid-cols-[1.6fr_1fr]">
+              <div className="relative flex flex-col justify-between overflow-hidden rounded-xl bg-cocoa p-7 text-ivory sm:p-8">
+                <div className="absolute -right-12 -top-12 size-56 rounded-full border border-gold/15" />
+                <div className="absolute -right-4 -top-4 size-40 rounded-full border border-gold/15" />
+                <div className="relative z-10">
+                  <Text className="text-[10px] tracking-[0.17em] text-champagne/85">
+                    VERIFIKASI BERKAS MOJANG JAJAKA
+                  </Text>
+                  <Text as="h2" className="mt-4 font-serif text-3xl">
+                    Pendaftaranmu sedang diverifikasi.
+                  </Text>
+                  <Text className="mt-3 max-w-xl text-xs leading-7 text-ivory/85">
+                    Seluruh data dan berkas yang kamu kirim sudah terkunci dalam mode baca saja
+                    untuk pemeriksaan panitia.
+                  </Text>
+                  <div className="mt-5 rounded-lg border border-champagne/15 bg-umber/50 p-4">
+                    <div className="mb-2 flex items-center justify-between gap-2 text-xs">
+                      <span className="text-champagne/90">Progres pemeriksaan panitia</span>
+                      <span className="font-semibold tabular-nums text-ivory">
+                        {reviewedCount} dari {requiredTypes.length} berkas wajib
+                      </span>
                     </div>
-                    {doc ? (
-                      <Button
-                        variant="ghost"
-                        className="!min-h-7 !px-2 !py-1 !text-[11px]"
-                        onClick={() => setPreviewDoc(doc)}
-                      >
-                        <Eye size={13} />
-                        Tinjau
-                      </Button>
-                    ) : (
-                      <span className="text-[10px] text-muted">-</span>
-                    )}
+                    <div
+                      role="progressbar"
+                      aria-label="Progres pemeriksaan berkas wajib"
+                      aria-valuemin={0}
+                      aria-valuemax={requiredTypes.length}
+                      aria-valuenow={reviewedCount}
+                      className="h-1.5 w-full overflow-hidden rounded-full bg-ivory/20"
+                    >
+                      <div
+                        className="h-full rounded-full bg-champagne transition-all"
+                        style={{
+                          width: `${requiredTypes.length ? Math.round((reviewedCount / requiredTypes.length) * 100) : 0}%`,
+                        }}
+                      />
+                    </div>
                   </div>
-                )
-              })}
-            </div>
-            <Button
-              variant="ghost"
-              className="mt-4 !min-h-8 !px-0 !text-xs"
-              onClick={() => navigate('documents')}
-            >
-              Lihat seluruh dokumen & template
-              <ArrowRight size={14} />
-            </Button>
-          </Panel>
-          <div className="space-y-6">
-            <Panel>
-              <div className="mb-4 flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <UserRound size={18} className="text-brand" />
-                  <Text as="h3" className="font-serif text-xl">
-                    Ringkasan data diri
+                </div>
+                <div className="relative z-10 mt-6 flex flex-wrap items-center justify-between gap-4">
+                  <Button
+                    className="!border-champagne !bg-champagne !text-cocoa hover:!bg-ivory"
+                    onClick={() => navigate('status')}
+                  >
+                    Lihat status & verifikasi
+                    <ArrowRight size={16} />
+                  </Button>
+                  <Text className="text-[10px] text-champagne/80">
+                    {data.settings.registrationNote ||
+                      'Periode pendaftaran aktif menunggu konfirmasi panitia.'}
                   </Text>
                 </div>
-                <Badge status={status}>{profile.category || 'Peserta'}</Badge>
               </div>
-              <dl className="grid grid-cols-2 gap-x-4 gap-y-3.5 text-xs">
-                <div>
-                  <dt className="text-[10px] text-muted">Tinggi & berat badan</dt>
-                  <dd className="mt-1 font-medium">
-                    {profile.height || '-'} cm · {profile.weight || '-'} kg
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-[10px] text-muted">Kecamatan</dt>
-                  <dd className="mt-1 font-medium">{profile.district || '-'}</dd>
-                </div>
-                <div>
-                  <dt className="text-[10px] text-muted">Pendidikan / aktivitas</dt>
-                  <dd className="mt-1 font-medium">{profile.education || '-'}</dd>
-                </div>
-                <div>
-                  <dt className="text-[10px] text-muted">Tanggal kirim</dt>
-                  <dd className="mt-1 font-medium">{dateLabel(application?.submittedAt)}</dd>
-                </div>
-              </dl>
-              <Button
-                variant="ghost"
-                className="mt-4 !min-h-7 !px-0 !text-xs"
-                onClick={() => navigate('profile')}
-              >
-                Lihat profil saya
-                <ArrowRight size={14} />
-              </Button>
+              <SelectionResult data={data} hasResult={false} />
+            </div>
+
+            <Panel className="mb-7">
+              <Text as="h3" className="mb-6 text-sm font-semibold">
+                Langkah pendaftaranmu
+              </Text>
+              <Stepper current={2} />
             </Panel>
 
-            {primaryInterview ? (
-              <ScheduleCard schedule={primaryInterview} />
-            ) : (
-              <div className="flex gap-3 rounded-xl border border-gold/25 bg-gold/5 p-5">
-                <Info size={19} className="mt-0.5 shrink-0 text-gold-dark" />
-                <div>
-                  <Text className="text-xs font-semibold text-ink">
-                    Informasi tahap berikutnya & berkas fisik
-                  </Text>
-                  <Text className="mt-2 text-xs leading-6 text-muted">
-                    {profile.category
-                      ? `Paket ${profile.category} menggunakan map warna ${profile.category === 'Mojang' ? 'merah' : 'biru'}. `
-                      : ''}
-                    {data.settings.physicalNote ||
-                      'Jadwal interview akan muncul otomatis apabila kamu dinyatakan lolos administrasi dan jadwal dipublikasikan oleh panitia.'}
-                  </Text>
+            <div className="grid gap-6 xl:grid-cols-[1.35fr_1fr]">
+              <Panel>
+                <div className="mb-5 flex items-center justify-between gap-3">
+                  <div>
+                    <Text as="h3" className="font-serif text-xl">
+                      Berkas pendaftaranmu
+                    </Text>
+                    <Text className="mt-1 text-xs text-muted">
+                      Status pemeriksaan tiap berkas dalam mode baca saja (read-only).
+                    </Text>
+                  </div>
+                  <span className="text-xs font-medium text-brand">
+                    {count} / {requiredTypes.length} lengkap
+                  </span>
                 </div>
+                <progress
+                  max={requiredTypes.length}
+                  value={count}
+                  className="mb-5 h-1.5 w-full accent-brand"
+                />
+                <div className="space-y-0">
+                  {uploadDocumentTypes.map((type) => {
+                    const doc = getDoc(type.key)
+                    if (!doc && !type.required) return null
+                    return (
+                      <div
+                        key={type.key}
+                        className="flex flex-wrap items-center gap-3 border-b border-line/65 py-3 last:border-0"
+                      >
+                        {doc ? (
+                          <CheckCircle2 size={16} className="shrink-0 text-success" />
+                        ) : (
+                          <span className="size-4 shrink-0 rounded-full border border-line" />
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <Text className="text-xs font-medium">{type.name}</Text>
+                          <Text className="mt-0.5 truncate text-[10px] text-muted">
+                            {doc
+                              ? `${doc.originalName || doc.filename} · ${documentStatusLabels[doc.reviewStatus || 'uploaded']}`
+                              : 'Belum diunggah'}
+                          </Text>
+                        </div>
+                        {doc ? (
+                          <Button
+                            variant="ghost"
+                            className="!min-h-7 !px-2 !py-1 !text-[11px]"
+                            onClick={() => setPreviewDoc(doc)}
+                          >
+                            <Eye size={13} />
+                            Tinjau
+                          </Button>
+                        ) : (
+                          <span className="text-[10px] text-muted">-</span>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+                <Button
+                  variant="ghost"
+                  className="mt-4 !min-h-8 !px-0 !text-xs"
+                  onClick={() => navigate('documents')}
+                >
+                  Lihat seluruh dokumen & template
+                  <ArrowRight size={14} />
+                </Button>
+              </Panel>
+              <div className="space-y-6">
+                {physicalInfoBox}
+                {compactProfileSummaryCard}
+              </div>
+            </div>
+          </>
+        ) : (
+          <>
+            <SelectionResult data={data} hasResult onRevealed={() => void refresh()} />
+
+            {data.selectionResultViewed && status === 'accepted' && (
+              <div className="mb-7">
+                {primaryInterview ? (
+                  <ScheduleCard schedule={primaryInterview} showStatusBadge={false} />
+                ) : (
+                  <Panel>
+                    <Text as="h3" className="font-serif text-xl">
+                      Jadwal interview belum dipublikasikan
+                    </Text>
+                    <Text className="mt-2 text-xs leading-6 text-muted">
+                      Jadwal interview akan muncul otomatis di sini setelah diterbitkan oleh panitia
+                      MOKA Kabupaten Bogor.
+                    </Text>
+                  </Panel>
+                )}
               </div>
             )}
-          </div>
-        </div>
+
+            {data.selectionResultViewed && status === 'rejected' && (
+              <Panel className="mb-7 !border-gold/40">
+                <div className="flex flex-col gap-5 sm:flex-row sm:items-start">
+                  <span className="flex size-12 shrink-0 items-center justify-center rounded-xl bg-brand/6 text-brand">
+                    <FoldedHandsIcon size={28} />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <Text as="h3" className="font-serif text-2xl text-cocoa">
+                      Terima kasih telah melangkah bersama MOKA.
+                    </Text>
+                    <Text className="mt-2.5 max-w-3xl text-xs leading-7 text-muted">
+                      Keberanianmu untuk mendaftar dan memperkenalkan potensi diri sudah menjadi
+                      pencapaian yang berarti. Jangan berhenti bertumbuh dan terus bawa semangat
+                      budaya Kabupaten Bogor di mana pun kamu berkarya.
+                    </Text>
+                    <blockquote className="mt-4 border-l-2 border-gold pl-4 font-serif text-sm italic leading-7 text-ink">
+                      &ldquo;Setiap langkah yang belum sampai di tujuan hari ini sedang membentuk
+                      pijakan yang lebih kuat untuk kesempatan berikutnya.&rdquo;
+                    </blockquote>
+                  </div>
+                </div>
+              </Panel>
+            )}
+
+            <div className="grid gap-6 lg:grid-cols-2">
+              {fullProfileSummaryCard}
+              <Panel className="flex flex-col justify-between">
+                <div>
+                  <div className="mb-4 flex items-center justify-between gap-3">
+                    <div>
+                      <Text as="h3" className="font-serif text-xl">
+                        Arsip berkas terkirim
+                      </Text>
+                      <Text className="mt-1 text-xs text-muted">
+                        Tersimpan final dalam mode baca saja.
+                      </Text>
+                    </div>
+                    <Text className="text-xs font-medium text-muted">
+                      {count} / {requiredTypes.length} lengkap
+                    </Text>
+                  </div>
+                  <div className="divide-y divide-line/65">
+                    {uploadDocumentTypes.map((type) => {
+                      const doc = getDoc(type.key)
+                      if (!doc) return null
+                      return (
+                        <div
+                          key={type.key}
+                          className="flex items-center justify-between gap-3 py-2.5"
+                        >
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            <FileCheck2 size={15} className="shrink-0 text-success" />
+                            <Text className="truncate text-xs font-medium">{type.name}</Text>
+                          </div>
+                          <Button
+                            variant="ghost"
+                            className="!min-h-7 shrink-0 !px-2 !py-1 !text-[11px]"
+                            onClick={() => setPreviewDoc(doc)}
+                          >
+                            <Eye size={13} />
+                            Tinjau
+                          </Button>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+                <Button
+                  variant="ghost"
+                  className="mt-4 !min-h-8 !justify-start !px-0 !text-xs"
+                  onClick={() => navigate('documents')}
+                >
+                  Buka dokumen & template
+                  <ArrowRight size={14} />
+                </Button>
+              </Panel>
+            </div>
+          </>
+        )}
         <FilePreview document={previewDoc} onClose={() => setPreviewDoc(undefined)} />
       </>
     )
@@ -542,9 +737,8 @@ export default function ParticipantViews(props: ParticipantProps) {
     return (
       <>
         <PageTitle
-          eyebrow="Alur pendaftaran · Langkah 01 dari 03"
-          title="Cerita tentang dirimu."
-          description="Kenalkan dirimu, pilih kategori, lengkapi tinggi dan berat badan, serta periksa persyaratan sebelum menyiapkan dokumen."
+          title="Formulir pendaftaran"
+          description="Lengkapi kategori, data diri, tinggi dan berat badan, serta konfirmasi persyaratan sebelum menyiapkan dokumen."
         />
         {status === 'draft' && regClosed ? (
           <Alert tone="error" className="mb-6">
@@ -730,10 +924,7 @@ export default function ParticipantViews(props: ParticipantProps) {
     return (
       <>
         <PageTitle
-          eyebrow={
-            onboarding ? 'Alur pendaftaran · Langkah 02 dari 03' : 'Dokumen & template peserta'
-          }
-          title={onboarding ? 'Siapkan setiap ceritamu.' : 'Tinjau dokumen pendaftaranmu.'}
+          title="Dokumen & template"
           description={
             onboarding
               ? 'Unduh template CV dan referensi yang tersedia, lalu unggah lima dokumen wajib sebelum mengirim pendaftaran.'
@@ -764,9 +955,11 @@ export default function ParticipantViews(props: ParticipantProps) {
               </Text>
             </div>
           </div>
-          <Badge status={count === requiredTypes.length ? 'received' : 'draft'}>
+          <Text
+            className={`text-xs font-medium ${count === requiredTypes.length ? 'text-success' : 'text-muted'}`}
+          >
             {count} dari {requiredTypes.length} berkas wajib
-          </Badge>
+          </Text>
         </div>
         {!application && (
           <Alert className="mb-5">
@@ -988,8 +1181,7 @@ export default function ParticipantViews(props: ParticipantProps) {
     return (
       <>
         <PageTitle
-          eyebrow="Alur pendaftaran · Langkah 03 dari 03"
-          title="Satu pemeriksaan terakhir."
+          title="Pratinjau & kirim pendaftaran"
           description="Pastikan seluruh data dan berkas sudah benar. Setelah dikirim, pendaftaran bersifat final dan hanya dapat ditinjau."
         />
         {status === 'draft' && regClosed && (
@@ -1133,45 +1325,42 @@ export default function ParticipantViews(props: ParticipantProps) {
     return (
       <>
         <PageTitle
-          eyebrow="Perkembangan pendaftaran"
-          title="Setiap langkah, terpantau."
-          description="Lihat status pemeriksaan dan keputusan administrasi dari panitia."
+          title="Status & verifikasi"
+          description="Pantau status pemeriksaan berkas dan akses kartu hasil seleksi melalui Dashboard."
         />
         <Panel className="mb-6">
           <div className="flex flex-wrap items-start justify-between gap-5">
             <div>
-              <Badge status={status}>{statusLabels[status]}</Badge>
-              <Text as="h2" className="mt-5 font-serif text-2xl">
-                {status === 'pending'
-                  ? 'Terima kasih. Pendaftaranmu telah diterima.'
-                  : status === 'accepted'
-                    ? 'Kamu lolos tahap administrasi.'
-                    : status === 'rejected'
-                      ? 'Terima kasih sudah berpartisipasi.'
-                      : 'Pendaftaranmu masih berupa draft.'}
+              <Text
+                className={`text-xs font-medium ${status === 'draft' ? 'text-muted' : 'text-gold-dark'}`}
+              >
+                {status === 'draft'
+                  ? statusLabels.draft
+                  : hasSelectionResult
+                    ? 'Hasil seleksi tersedia'
+                    : 'Dalam proses verifikasi'}
+              </Text>
+              <Text as="h2" className="mt-3 font-serif text-2xl">
+                {status === 'draft'
+                  ? 'Pendaftaranmu masih berupa draft.'
+                  : hasSelectionResult
+                    ? 'Hasil seleksi sudah dapat dibuka.'
+                    : 'Terima kasih. Pendaftaranmu telah diterima.'}
               </Text>
               <Text className="mt-3 max-w-xl text-sm leading-7 text-muted">
-                {status === 'pending'
-                  ? 'Panitia sedang meninjau data dan berkasmu. Berkas bersifat final selama proses seleksi.'
-                  : status === 'accepted'
-                    ? 'Kelulusan administrasi bukan penetapan pemenang. Ikuti jadwal pembukaan hasil resmi pada Dashboard.'
-                    : status === 'rejected'
-                      ? 'Keputusan ini diberikan setelah tinjauan administrasi oleh panitia. Jika perlu klarifikasi, hubungi penyelenggara melalui kanal resmi.'
-                      : 'Lengkapi formulir dan berkas, kemudian kirim agar pendaftaranmu dapat ditinjau.'}
+                {status === 'draft'
+                  ? 'Lengkapi formulir dan berkas, kemudian kirim agar pendaftaranmu dapat ditinjau.'
+                  : hasSelectionResult
+                    ? 'Keputusan administrasi bersifat privat. Buka kartu Hasil seleksi MOKA pada Dashboard dan tekan tombol Lihat hasil seleksi untuk melihat hasil resmimu.'
+                    : 'Panitia sedang meninjau data dan berkasmu. Berkas bersifat final selama proses seleksi.'}
               </Text>
             </div>
             <ShieldCheck size={40} strokeWidth={1} className="text-brand/40" />
           </div>
           <div className="mt-7 border-t border-line pt-6">
-            <Stepper current={locked ? (['accepted', 'rejected'].includes(status) ? 3 : 2) : 1} />
+            <Stepper current={locked ? (hasSelectionResult ? 3 : 2) : 1} />
           </div>
         </Panel>
-        {application?.reviewNote && (
-          <Panel className="mb-6 !border-gold/30">
-            <Text className="mb-3 text-xs font-semibold text-brand">CATATAN PANITIA</Text>
-            <Text className="whitespace-pre-wrap text-sm leading-8">{application.reviewNote}</Text>
-          </Panel>
-        )}
         <div className="mb-6 grid gap-4 sm:grid-cols-2">
           <Panel>
             <Text className="text-xs text-muted">Pendaftaran dikirim</Text>
@@ -1186,11 +1375,17 @@ export default function ParticipantViews(props: ParticipantProps) {
             </Text>
           </Panel>
         </div>
-        <Button onClick={() => navigate('documents')}>
-          <ClipboardCheck size={16} />
-          Tinjau dokumen terkirim
-          <ArrowRight size={16} />
-        </Button>
+        <div className="flex flex-wrap gap-3">
+          <Button onClick={() => navigate('dashboard')}>
+            <Eye size={16} />
+            Buka Dashboard & hasil seleksi
+            <ArrowRight size={16} />
+          </Button>
+          <Button variant="secondary" onClick={() => navigate('documents')}>
+            <ClipboardCheck size={16} />
+            Tinjau dokumen terkirim
+          </Button>
+        </div>
       </>
     )
 
@@ -1198,15 +1393,14 @@ export default function ParticipantViews(props: ParticipantProps) {
     return (
       <>
         <PageTitle
-          eyebrow="Langkah berikutnya"
-          title="Sampai jumpa di interview."
+          title="Jadwal interview"
           description="Informasi jadwal pribadi dari panitia. Interview berlangsung di luar sistem."
         />
         {application?.status === 'accepted' && resultsOpen ? (
           data.interviews.length ? (
             <div className="space-y-5">
               {data.interviews.map((interview) => (
-                <ScheduleCard key={interview.id} schedule={interview} />
+                <ScheduleCard key={interview.id} schedule={interview} showStatusBadge={false} />
               ))}
             </div>
           ) : (
@@ -1233,8 +1427,7 @@ export default function ParticipantViews(props: ParticipantProps) {
   return (
     <>
       <PageTitle
-        eyebrow="Akun peserta"
-        title="Profilmu di MOKA."
+        title="Profil peserta"
         description="Informasi akun dan ringkasan identitas pendaftaran."
       />
       <Panel>
@@ -1265,8 +1458,8 @@ export default function ParticipantViews(props: ParticipantProps) {
           </div>
           <div>
             <dt className="text-xs text-muted">Status pendaftaran</dt>
-            <dd className="mt-2">
-              <Badge status={status}>{statusLabels[status]}</Badge>
+            <dd className="mt-2 text-sm font-medium text-ink">
+              {status === 'draft' ? 'Draft' : 'Pendaftaran terkirim'}
             </dd>
           </div>
           <div>

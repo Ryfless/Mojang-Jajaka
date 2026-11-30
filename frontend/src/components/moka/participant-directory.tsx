@@ -87,9 +87,7 @@ export default function ParticipantDirectory({
             </div>
 
             <div className="flex items-center gap-3">
-              <span className="rounded-full border border-line bg-canvas/60 px-3 py-1 text-[11px] font-medium text-ink">
-                {filtered.length} peserta
-              </span>
+              <Text className="text-xs font-medium text-muted">{filtered.length} peserta</Text>
               <div
                 role="group"
                 aria-label="Tampilan peserta"

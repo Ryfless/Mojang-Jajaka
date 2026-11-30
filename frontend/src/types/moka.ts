@@ -5,6 +5,17 @@ export interface MokaUser {
   name: string
   email: string
   role: MokaRole
+  passwordUpdatedAt?: string
+}
+
+export interface PasswordResetSession {
+  email: string
+  code: string
+  expiresAt: string
+  resendAvailableAt: string
+  attempts: number
+  verified: boolean
+  resetToken: string | null
 }
 
 export type ApplicationStatus = 'draft' | 'pending' | 'accepted' | 'rejected'
@@ -152,4 +163,6 @@ export interface MokaStoreState {
   profilePhotos: ProfilePhoto[]
   reviewHistory: ReviewHistory[]
   settings: MokaSetting
+  passwordReset?: PasswordResetSession | null
+  viewedSelectionResults?: string[]
 }

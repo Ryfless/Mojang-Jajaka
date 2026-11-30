@@ -247,8 +247,7 @@ export default function CommitteeViews({ data, page, navigate, refresh, notify }
     return (
       <>
         <PageTitle
-          eyebrow="Preferensi portal"
-          title="Pengaturan tema & identitas."
+          title="Pengaturan tema & identitas"
           description="Sesuaikan palet warna keseluruhan website, logo aplikasi, dan gambar cover halaman masuk/daftar sesuai kebutuhan acara."
         />
         <ThemeSettings data={data} refresh={refresh} notify={notify} />
@@ -448,9 +447,8 @@ export default function CommitteeViews({ data, page, navigate, refresh, notify }
           Kembali ke daftar peserta
         </Button>
         <PageTitle
-          eyebrow={`Detail pendaftaran · ${app.id.slice(0, 8).toUpperCase()}`}
           title={app.fullName || 'Peserta MOKA'}
-          description={`${app.category || 'Kategori belum dipilih'} · ${typeof app.owner === 'object' ? app.owner.email : 'Akun peserta'}`}
+          description={`ID ${app.id.slice(0, 8).toUpperCase()} · ${app.category || 'Kategori belum dipilih'} · ${typeof app.owner === 'object' ? app.owner.email : 'Akun peserta'}`}
         >
           <Badge status={app.status || 'draft'}>{statusLabels[app.status || 'draft']}</Badge>
         </PageTitle>
@@ -525,11 +523,19 @@ export default function CommitteeViews({ data, page, navigate, refresh, notify }
                         <Text as="h3" className="text-sm font-semibold">
                           {type.name}
                         </Text>
-                        <Badge status={doc?.reviewStatus || 'draft'}>
+                        <Text
+                          className={`text-xs font-medium ${
+                            doc?.reviewStatus === 'received'
+                              ? 'text-success'
+                              : doc
+                                ? 'text-gold-dark'
+                                : 'text-muted'
+                          }`}
+                        >
                           {doc
                             ? documentStatusLabels[doc.reviewStatus || 'uploaded']
                             : 'Belum diunggah'}
-                        </Badge>
+                        </Text>
                       </div>
                       {doc ? (
                         <>
@@ -686,8 +692,7 @@ export default function CommitteeViews({ data, page, navigate, refresh, notify }
     return (
       <>
         <PageTitle
-          eyebrow="Administrasi pendaftaran"
-          title="Kenali setiap potensi."
+          title="Daftar peserta"
           description="Cari peserta, tinjau pemeriksaan dokumen, dan tetapkan keputusan administrasi."
         />
         <ParticipantDirectory
@@ -766,11 +771,10 @@ export default function CommitteeViews({ data, page, navigate, refresh, notify }
   return (
     <>
       <PageTitle
-        eyebrow="Manajemen jadwal"
         title={
           scheduleTab === 'policy'
-            ? 'Jadwal hasil & batas pendaftaran.'
-            : 'Kelola jadwal interview.'
+            ? 'Jadwal hasil & batas pendaftaran'
+            : 'Jadwal interview'
         }
         description={
           scheduleTab === 'policy'
