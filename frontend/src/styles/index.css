@@ -200,3 +200,16 @@
     scroll-behavior: auto !important;
   }
 }
+@media print {
+  body {
+    background: #ffffff !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .report-print-root section {
+    break-inside: avoid;
+  }
+  .report-district-panel {
+    break-inside: auto !important;
+  }
+}

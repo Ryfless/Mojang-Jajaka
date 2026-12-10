@@ -1,6 +1,6 @@
 import { ArrowRight, CalendarDays } from 'lucide-react'
 import { registrationIsClosed, selectionIsOpen } from '@/lib/moka-policy'
-import { Badge, Button, Text } from './ui'
+import { Button, Text } from './ui'
 import { dateLabel, type WorkspaceData } from './types'
 import { useServerClock } from './use-server-clock'
 
@@ -34,15 +34,13 @@ export default function ActiveSchedule({
             </Text>
           </div>
         </div>
-        <span className="[&>span]:bg-champagne/10 [&>span]:text-gold-light">
-          <Badge status={date ? (releasePhase && opened ? 'received' : 'pending') : 'draft'}>
-            {!date
-              ? 'Belum ditetapkan'
-              : releasePhase && opened
-                ? 'Hasil sudah dibuka'
-                : 'Terjadwal'}
-          </Badge>
-        </span>
+        <Text className="text-xs font-medium text-gold-light">
+          {!date
+            ? 'Belum ditetapkan'
+            : releasePhase && opened
+              ? 'Hasil sudah dibuka'
+              : 'Terjadwal'}
+        </Text>
       </div>
       <div className="mt-5 border-t border-champagne/15 pt-4">
         <Button

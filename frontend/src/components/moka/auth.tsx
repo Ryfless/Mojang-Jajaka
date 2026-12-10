@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { ArrowRight, Eye, EyeOff, LockKeyhole, Mail, ShieldCheck, UserRound } from 'lucide-react'
 import { registrationIsClosed } from '@/lib/moka-policy'
 import { applyThemeToDocument, resolveTheme } from '@/lib/theme'
@@ -10,10 +10,19 @@ import Assistant from './assistant'
 
 export default function AuthPage({ register = false }: { register?: boolean }) {
   const navigate = useNavigate()
+  const location = useLocation()
+  const routeState = location.state as {
+    prefillEmail?: string
+    passwordResetSuccess?: boolean
+  } | null
   const [settings] = useState(() => getCurrentSettings())
   const resolvedTheme = resolveTheme(settings.theme)
   const eventYear = resolvedTheme.eventYear || settings.eventYear || '2026'
   const regClosed = register && registrationIsClosed(settings)
+  const [email, setEmail] = useState(() => (!register ? routeState?.prefillEmail || '' : ''))
+  const [resetNotice, setResetNotice] = useState(() =>
+    !register ? Boolean(routeState?.passwordResetSuccess) : false,
+  )
   const [showPassword, setShowPassword] = useState(false)
   const [showConfirmPassword, setShowConfirmPassword] = useState(false)
   const [remember, setRemember] = useState(false)
@@ -88,6 +97,12 @@ export default function AuthPage({ register = false }: { register?: boolean }) {
             </Alert>
           )}
           <form className="auth-form mt-8 grid gap-5" onSubmit={submit} noValidate>
+            {resetNotice && !register && (
+              <Alert tone="success" className="!text-xs">
+                Kata sandi berhasil diperbarui. Silakan masuk menggunakan email dan kata sandi
+                barumu.
+              </Alert>
+            )}
             {error && (
               <Alert tone="error" className={register ? 'lg:col-span-2' : ''}>
                 {error}
@@ -122,6 +137,11 @@ export default function AuthPage({ register = false }: { register?: boolean }) {
                     name="email"
                     type="email"
                     autoComplete="email"
+                    value={email}
+                    onChange={(e) => {
+                      setEmail(e.target.value)
+                      if (resetNotice) setResetNotice(false)
+                    }}
                     placeholder="nama@email.com (atau panitia@...)"
                     className="!pl-11"
                   />
@@ -200,13 +220,12 @@ export default function AuthPage({ register = false }: { register?: boolean }) {
                   <Checkbox checked={remember} onChange={setRemember}>
                     <span className="text-[11px]">Ingat saya</span>
                   </Checkbox>
-                  <Button
-                    variant="ghost"
-                    className="!min-h-0 !p-0 !text-[11px] !font-medium"
-                    onClick={() => setInfo('password')}
+                  <AppLink
+                    href="/lupa-kata-sandi"
+                    className="inline-flex min-h-9 items-center text-[11px] font-medium text-brand hover:underline"
                   >
                     Lupa kata sandi?
-                  </Button>
+                  </AppLink>
                 </div>
               )}
               <Button
@@ -275,20 +294,12 @@ export default function AuthPage({ register = false }: { register?: boolean }) {
       <Modal
         open={!!info}
         onClose={() => setInfo('')}
-        title={
-          info === 'password'
-            ? 'Pemulihan kata sandi'
-            : info === 'privacy'
-              ? 'Informasi privasi'
-              : 'Pusat bantuan'
-        }
+        title={info === 'privacy' ? 'Informasi privasi' : 'Pusat bantuan'}
       >
         <Text className="text-sm leading-7 text-muted">
-          {info === 'password'
-            ? 'Pada mode prototipe frontend ini verifikasi kata sandi dilewati. Anda dapat langsung menekan tombol Masuk ke MOKA dengan email apa saja (atau panitia@... untuk masuk sebagai panitia).'
-            : info === 'privacy'
-              ? 'Seluruh data dan berkas pada prototipe ini hanya disimpan sementara di browser Anda (localStorage) untuk keperluan simulasi frontend tanpa koneksi ke database server.'
-              : 'Gunakan MOKA Assistant untuk panduan persyaratan, template, dan unggahan, atau masuk langsung menggunakan email peserta maupun panitia@... lalu berpindah peran lewat sidebar.'}
+          {info === 'privacy'
+            ? 'Seluruh data dan berkas pada prototipe ini hanya disimpan sementara di browser Anda (localStorage) untuk keperluan simulasi frontend tanpa koneksi ke database server.'
+            : 'Gunakan MOKA Assistant untuk panduan persyaratan, template, dan unggahan, atau masuk langsung menggunakan email peserta maupun panitia@... lalu berpindah peran lewat sidebar.'}
         </Text>
         <Button className="mt-6 w-full" onClick={() => setInfo('')}>
           Mengerti

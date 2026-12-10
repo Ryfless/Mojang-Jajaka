@@ -42,6 +42,10 @@ function loadState(): MokaStoreState {
     return {
       ...fallback,
       ...parsed,
+      passwordReset: parsed.passwordReset ?? null,
+      viewedSelectionResults: Array.isArray(parsed.viewedSelectionResults)
+        ? parsed.viewedSelectionResults
+        : [],
       settings: {
         ...fallback.settings,
         ...(parsed.settings || {}),
@@ -176,6 +180,7 @@ function buildWorkspacePayload(state: MokaStoreState, roleOverride?: MokaRole) {
     settings: state.settings,
     totalApplications: ownApps.length,
     serverTime: nowISO,
+    selectionResultViewed: (state.viewedSelectionResults || []).includes(user.id),
   }
 }
 
@@ -566,6 +571,128 @@ export async function mokaApi(
     return { success: true }
   }
 
+  if (action === 'forgot-password-request') {
+    const email = text(payload.email, 254).toLowerCase()
+    const forceResend = payload.forceResend === true
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      throw new Error('Masukkan alamat email yang valid, misalnya nama@email.com.')
+    }
+
+    if (forceResend && state.passwordReset?.email === email) {
+      const cooldownLeftMs = Date.parse(state.passwordReset.resendAvailableAt) - Date.now()
+      if (cooldownLeftMs > 0) {
+        const seconds = Math.ceil(cooldownLeftMs / 1000)
+        throw new Error(`Tunggu ${seconds} detik sebelum mengirim ulang kode OTP.`)
+      }
+    }
+
+    const code = String(Math.floor(100000 + Math.random() * 900000))
+    const expiresAt = new Date(Date.now() + 5 * 60_000).toISOString()
+    const resendAvailableAt = new Date(Date.now() + 60_000).toISOString()
+    state.passwordReset = {
+      email,
+      code,
+      expiresAt,
+      resendAvailableAt,
+      attempts: 0,
+      verified: false,
+      resetToken: null,
+    }
+    saveState(state)
+
+    const matchedUser = state.users.find((u) => u.email.toLowerCase() === email)
+    const accountRole = matchedUser
+      ? matchedUser.role
+      : email.includes('panitia')
+        ? 'committee'
+        : null
+    const [localPart, domainPart] = email.split('@')
+    const maskedLocal =
+      localPart.length > 2
+        ? `${localPart[0]}***${localPart[localPart.length - 1]}`
+        : `${localPart[0] || '*'}***`
+
+    return {
+      email,
+      maskedEmail: `${maskedLocal}@${domainPart}`,
+      expiresAt,
+      resendAvailableAt,
+      simulatedOtp: code,
+      accountMatched: Boolean(matchedUser || accountRole),
+      accountRole,
+    }
+  }
+
+  if (action === 'forgot-password-verify') {
+    const email = text(payload.email, 254).toLowerCase()
+    const otp = text(payload.otp, 10).replace(/\D/g, '')
+    const session = state.passwordReset
+
+    if (!session || session.email !== email) {
+      throw new Error('Sesi verifikasi OTP tidak ditemukan. Kirim ulang kode OTP terlebih dahulu.')
+    }
+    if (otp.length !== 6) {
+      throw new Error('Masukkan lengkap 6 digit kode OTP.')
+    }
+    if (Date.now() > Date.parse(session.expiresAt)) {
+      throw new Error('Kode OTP telah kedaluwarsa. Silakan kirim ulang kode OTP baru.')
+    }
+    if (session.attempts >= 5) {
+      throw new Error(
+        'Batas 5 kali percobaan OTP telah tercapai. Silakan kirim ulang kode OTP baru.',
+      )
+    }
+    if (otp !== session.code) {
+      session.attempts += 1
+      saveState(state)
+      const remaining = 5 - session.attempts
+      throw new Error(
+        remaining > 0
+          ? `Kode OTP tidak sesuai. Sisa percobaan: ${remaining} kali.`
+          : 'Batas 5 kali percobaan OTP telah tercapai. Silakan kirim ulang kode OTP baru.',
+      )
+    }
+
+    session.verified = true
+    session.resetToken = makeId('rst')
+    saveState(state)
+    return {
+      verified: true,
+      resetToken: session.resetToken,
+    }
+  }
+
+  if (action === 'forgot-password-reset') {
+    const email = text(payload.email, 254).toLowerCase()
+    const resetToken = text(payload.resetToken, 120)
+    const password = typeof payload.password === 'string' ? payload.password : ''
+    const confirmPassword = typeof payload.confirmPassword === 'string' ? payload.confirmPassword : ''
+    const session = state.passwordReset
+
+    if (!session || session.email !== email || !session.verified || session.resetToken !== resetToken) {
+      throw new Error(
+        'Sesi pemulihan kata sandi tidak valid atau sudah selesai. Ulangi dari langkah awal.',
+      )
+    }
+    if (password.length < 8) {
+      throw new Error('Kata sandi baru minimal 8 karakter.')
+    }
+    if (!/[A-Za-z]/.test(password) || !/\d/.test(password)) {
+      throw new Error('Kata sandi baru harus memuat kombinasi huruf dan angka.')
+    }
+    if (password !== confirmPassword) {
+      throw new Error('Konfirmasi kata sandi tidak sama dengan kata sandi baru.')
+    }
+
+    const matchedUser = state.users.find((u) => u.email.toLowerCase() === email)
+    if (matchedUser) {
+      matchedUser.passwordUpdatedAt = new Date().toISOString()
+    }
+    state.passwordReset = null
+    saveState(state)
+    return { success: true, email }
+  }
+
   if (action === 'workspace') {
     if (roleContext && state.activeRole !== roleContext) {
       state.activeRole = roleContext
@@ -585,6 +712,7 @@ export async function mokaApi(
             applications: workspace.applications,
             documents: workspace.documents,
             reviewHistory: workspace.reviewHistory,
+            selectionResultViewed: workspace.selectionResultViewed,
           }
         : {}),
     }
@@ -599,6 +727,11 @@ export async function mokaApi(
     if (!app || !['accepted', 'rejected'].includes(app.status || '')) {
       throw new Error('Keputusan administrasi masih diproses oleh panitia. Silakan periksa kembali nanti.')
     }
+    const viewed = new Set(state.viewedSelectionResults || [])
+    viewed.add(user.id)
+    state.viewedSelectionResults = Array.from(viewed)
+    saveState(state)
+
     const passed = app.status === 'accepted'
     const interviews = passed
       ? state.interviews.filter((item) => item.status === 'published')
@@ -608,6 +741,7 @@ export async function mokaApi(
       name: app.fullName || user.name,
       category: app.category || 'Mojang',
       releasedAt: state.settings.selectionReleaseAt || new Date().toISOString(),
+      reviewNote: app.reviewNote || null,
       interviews,
     }
   }

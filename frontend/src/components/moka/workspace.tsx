@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   ArrowLeftRight,
+  BarChart3,
   CalendarDays,
   Check,
   CheckCircle2,
@@ -115,6 +116,8 @@ function WorkspaceContent({ committee = false }: { committee?: boolean }) {
                   applications: result.applications ?? current.applications,
                   documents: result.documents ?? current.documents,
                   reviewHistory: result.reviewHistory ?? current.reviewHistory,
+                  selectionResultViewed:
+                    result.selectionResultViewed ?? current.selectionResultViewed,
                   serverTime: result.serverTime,
                 }
               : current,
@@ -203,6 +206,7 @@ function WorkspaceContent({ committee = false }: { committee?: boolean }) {
     ? [
         { key: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
         { key: 'participants', label: 'Daftar peserta', icon: Users },
+        { key: 'reports', label: 'Laporan & statistik', icon: BarChart3 },
         { key: 'schedule', label: 'Manajemen jadwal', icon: CalendarDays },
         { key: 'settings', label: 'Pengaturan', icon: Palette },
       ]
@@ -214,6 +218,7 @@ function WorkspaceContent({ committee = false }: { committee?: boolean }) {
   const pageLabels: Record<string, string> = {
     dashboard: 'Dashboard',
     participants: 'Daftar peserta',
+    reports: 'Laporan & statistik',
     status: 'Status & verifikasi',
     documents: 'Dokumen & template',
     schedule: 'Manajemen jadwal',
@@ -500,7 +505,7 @@ function WorkspaceContent({ committee = false }: { committee?: boolean }) {
         />
       )}
       <aside
-        className={`fixed inset-y-0 left-0 z-50 flex w-64 flex-col border-r border-champagne/10 bg-cocoa text-champagne transition-transform lg:translate-x-0 ${drawer ? 'translate-x-0' : '-translate-x-full'}`}
+        className={`fixed inset-y-0 left-0 z-50 flex w-64 flex-col border-r border-champagne/10 bg-cocoa text-champagne transition-transform lg:translate-x-0 print:hidden ${drawer ? 'translate-x-0' : '-translate-x-full'}`}
       >
         <div className="flex items-center justify-between px-6 pb-6 pt-7">
           <Wordmark dark compact />
@@ -614,8 +619,8 @@ function WorkspaceContent({ committee = false }: { committee?: boolean }) {
           </div>
         </div>
       </aside>
-      <div className="lg:ml-64">
-        <header className="sticky top-0 z-30 flex h-18 items-center justify-between border-b border-line bg-paper/95 px-5 backdrop-blur-sm sm:px-9">
+      <div className="lg:ml-64 print:ml-0">
+        <header className="sticky top-0 z-30 flex h-18 items-center justify-between border-b border-line bg-paper/95 px-5 backdrop-blur-sm sm:px-9 print:hidden">
           <div className="flex items-center gap-3">
             <Button
               variant="ghost"
@@ -652,7 +657,7 @@ function WorkspaceContent({ committee = false }: { committee?: boolean }) {
             </Button>
           </div>
         </header>
-        <main className="mx-auto max-w-7xl px-5 pb-32 pt-8 sm:px-9 sm:pt-10 xl:px-12">
+        <main className="mx-auto max-w-7xl px-5 pb-32 pt-8 sm:px-9 sm:pt-10 xl:px-12 print:max-w-none print:p-0">
           {error && (
             <Alert tone="error" className="mb-5">
               {error}
@@ -678,12 +683,14 @@ function WorkspaceContent({ committee = false }: { committee?: boolean }) {
             />
           )}
         </main>
-        <footer className="flex flex-wrap justify-between gap-3 border-t border-line px-6 pb-24 pt-5 text-[9px] text-muted sm:px-9 sm:pb-7">
+        <footer className="flex flex-wrap justify-between gap-3 border-t border-line px-6 pb-24 pt-5 text-[9px] text-muted sm:px-9 sm:pb-7 print:hidden">
           <Text>© {eventYear} MOKA Kabupaten Bogor</Text>
-          <Text>Berakar pada budaya. Berdaya untuk Bogor.</Text>
+          {page === 'dashboard' && <Text>Berakar pada budaya. Berdaya untuk Bogor.</Text>}
         </footer>
       </div>
-      <Assistant />
+      <div className="print:hidden">
+        <Assistant />
+      </div>
       {toastBanner}
       {logoutModal}
       {resetModal}

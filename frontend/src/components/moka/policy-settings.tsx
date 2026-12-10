@@ -7,7 +7,7 @@ import {
   toWIBInput,
 } from '@/lib/moka-policy'
 import { mokaApi } from '@/services/moka-mock-service'
-import { Alert, Badge, Button, Field, Input, Modal, Panel, Text } from './ui'
+import { Alert, Button, Field, Input, Modal, Panel, Text } from './ui'
 import { dateLabel, type SharedProps } from './types'
 import { useServerClock } from './use-server-clock'
 
@@ -59,9 +59,11 @@ function PolicySettingsForm({
             serta tentukan waktu pembukaan hasil seleksi bagi peserta.
           </Text>
         </div>
-        <Badge status={selectionIsOpen(data.settings, now) ? 'published' : 'draft'}>
+        <Text
+          className={`text-xs font-medium ${selectionIsOpen(data.settings, now) ? 'text-success' : 'text-muted'}`}
+        >
           {selectionIsOpen(data.settings, now) ? 'Waktu hasil sudah dibuka' : 'Hasil masih privat'}
-        </Badge>
+        </Text>
       </div>
       <form
         onSubmit={(e) => {

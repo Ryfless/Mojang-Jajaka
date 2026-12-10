@@ -18,6 +18,7 @@ export type WorkspaceData = {
   serverTime?: string
   profilePhotos?: ProfilePhoto[]
   reviewHistory?: ReviewHistory[]
+  selectionResultViewed?: boolean
 }
 
 export type SharedProps = {
