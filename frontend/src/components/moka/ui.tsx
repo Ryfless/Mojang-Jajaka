@@ -1,15 +1,28 @@
 import {
   useEffect,
+  useId,
+  useMemo,
   useRef,
+  useState,
   type AnchorHTMLAttributes,
   type ButtonHTMLAttributes,
   type InputHTMLAttributes,
+  type KeyboardEvent,
   type ReactNode,
   type SelectHTMLAttributes,
   type TextareaHTMLAttributes,
 } from 'react'
 import { Link } from 'react-router-dom'
-import { AlertCircle, Check, CheckCircle2, Clock3, Loader2, X } from 'lucide-react'
+import {
+  AlertCircle,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  Clock3,
+  Loader2,
+  Search,
+  X,
+} from 'lucide-react'
 
 export function Button({
   variant = 'primary',
@@ -118,6 +131,163 @@ export function Select({
     >
       {children}
     </select>
+  )
+}
+
+export function SearchableSelect({
+  value,
+  onChange,
+  options,
+  placeholder = 'Pilih opsi',
+  searchPlaceholder = 'Cari...',
+  emptyText = 'Tidak ada pilihan yang cocok.',
+  disabled = false,
+  ariaLabel,
+}: {
+  value: string
+  onChange: (value: string) => void
+  options: readonly string[]
+  placeholder?: string
+  searchPlaceholder?: string
+  emptyText?: string
+  disabled?: boolean
+  ariaLabel?: string
+}) {
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const [highlighted, setHighlighted] = useState(0)
+  const containerRef = useRef<HTMLDivElement>(null)
+  const searchRef = useRef<HTMLInputElement>(null)
+  const listId = useId()
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    if (!q) return options
+    return options.filter((opt) => opt.toLowerCase().includes(q))
+  }, [options, query])
+
+  useEffect(() => {
+    if (!open) return
+    const timer = window.setTimeout(() => {
+      searchRef.current?.focus()
+    }, 20)
+    const handlePointerDown = (event: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
+        setOpen(false)
+        setQuery('')
+      }
+    }
+    document.addEventListener('mousedown', handlePointerDown)
+    return () => {
+      window.clearTimeout(timer)
+      document.removeEventListener('mousedown', handlePointerDown)
+    }
+  }, [open])
+
+  const selectOption = (next: string) => {
+    onChange(next)
+    setOpen(false)
+    setQuery('')
+  }
+
+  const handleSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'ArrowDown') {
+      event.preventDefault()
+      setHighlighted((prev) => (filtered.length ? (prev + 1) % filtered.length : 0))
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault()
+      setHighlighted((prev) =>
+        filtered.length ? (prev - 1 + filtered.length) % filtered.length : 0,
+      )
+    } else if (event.key === 'Enter') {
+      event.preventDefault()
+      const target = filtered[Math.min(highlighted, Math.max(0, filtered.length - 1))]
+      if (target) selectOption(target)
+    } else if (event.key === 'Escape') {
+      event.preventDefault()
+      setOpen(false)
+      setQuery('')
+    }
+  }
+
+  return (
+    <div ref={containerRef} className="relative">
+      <button
+        type="button"
+        disabled={disabled}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-controls={listId}
+        aria-label={ariaLabel}
+        onClick={() => {
+          if (disabled) return
+          setOpen((prev) => !prev)
+          setHighlighted(0)
+          setQuery('')
+        }}
+        className="flex min-h-12 w-full items-center justify-between gap-2 rounded-lg border border-line bg-paper px-4 py-3 text-left text-sm text-ink outline-none transition focus:border-brand focus:ring-3 focus:ring-brand/8 disabled:cursor-not-allowed disabled:bg-canvas disabled:text-muted"
+      >
+        <span className={`truncate ${value ? 'text-ink' : 'text-muted'}`}>
+          {value || placeholder}
+        </span>
+        <ChevronDown
+          size={16}
+          className={`shrink-0 text-muted transition-transform duration-150 ${open ? 'rotate-180 text-brand' : ''}`}
+        />
+      </button>
+
+      {open && !disabled && (
+        <div className="absolute left-0 right-0 top-[calc(100%+6px)] z-40 overflow-hidden rounded-xl border border-line bg-paper shadow-lg">
+          <div className="relative border-b border-line bg-canvas/40 p-2">
+            <Search
+              size={14}
+              className="pointer-events-none absolute left-5 top-1/2 -translate-y-1/2 text-muted"
+            />
+            <input
+              ref={searchRef}
+              type="text"
+              value={query}
+              onChange={(e) => {
+                setQuery(e.target.value)
+                setHighlighted(0)
+              }}
+              onKeyDown={handleSearchKeyDown}
+              placeholder={searchPlaceholder}
+              className="min-h-9 w-full rounded-lg border border-line bg-paper py-1.5 pl-8 pr-3 text-xs text-ink outline-none placeholder:text-muted focus:border-brand"
+            />
+          </div>
+          <ul
+            id={listId}
+            role="listbox"
+            className="max-h-56 overflow-y-auto py-1 text-sm"
+          >
+            {filtered.length ? (
+              filtered.map((option, idx) => {
+                const isSelected = value.toLowerCase() === option.toLowerCase()
+                const isActive = idx === highlighted
+                return (
+                  <li key={option} role="option" aria-selected={isSelected}>
+                    <button
+                      type="button"
+                      onMouseEnter={() => setHighlighted(idx)}
+                      onClick={() => selectOption(option)}
+                      className={`flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs transition-colors ${
+                        isActive ? 'bg-canvas text-ink' : 'text-ink hover:bg-canvas/60'
+                      } ${isSelected ? 'font-semibold text-brand' : 'font-normal'}`}
+                    >
+                      <span className="truncate">{option}</span>
+                      {isSelected && <Check size={14} className="shrink-0 text-brand" />}
+                    </button>
+                  </li>
+                )
+              })
+            ) : (
+              <li className="px-4 py-4 text-center text-xs text-muted">{emptyText}</li>
+            )}
+          </ul>
+        </div>
+      )}
+    </div>
   )
 }
 

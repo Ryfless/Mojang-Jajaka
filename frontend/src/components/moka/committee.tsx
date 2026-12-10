@@ -42,6 +42,7 @@ import ProfilePicture from './profile-picture'
 import ReviewMetadata from './review-metadata'
 import AICVSimulation from './ai-cv-simulation'
 import ActiveSchedule from './active-schedule'
+import CommitteeReports from './committee-reports'
 
 type Confirmation = { title: string; description: string; action: () => Promise<void> }
 
@@ -253,6 +254,8 @@ export default function CommitteeViews({ data, page, navigate, refresh, notify }
         <ThemeSettings data={data} refresh={refresh} notify={notify} />
       </>
     )
+
+  if (page === 'reports') return <CommitteeReports data={data} notify={notify} />
 
   if (page === 'dashboard')
     return (

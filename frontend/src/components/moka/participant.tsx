@@ -28,6 +28,7 @@ import {
   statusLabels,
 } from '@/lib/moka'
 import { registrationIsClosed, selectionIsOpen } from '@/lib/moka-policy'
+import { BOGOR_DISTRICTS, EDUCATION_CATEGORIES } from '@/lib/moka-districts'
 import { mokaApi, uploadMockDocument } from '@/services/moka-mock-service'
 import type { Interview, MokaDocument } from '@/types/moka'
 import {
@@ -41,6 +42,7 @@ import {
   Input,
   Modal,
   Panel,
+  SearchableSelect,
   Stepper,
   Text,
   Textarea,
@@ -855,17 +857,25 @@ export default function ParticipantViews(props: ParticipantProps) {
                 />
               </Field>
               <Field label="Pendidikan / aktivitas saat ini" required>
-                <Input
+                <SearchableSelect
                   value={profile.education}
-                  onChange={(e) => update('education', e.target.value)}
-                  placeholder="Pelajar, mahasiswa aktif, atau wiraswasta"
+                  onChange={(value) => update('education', value)}
+                  options={EDUCATION_CATEGORIES}
+                  disabled={locked}
+                  placeholder="Pilih pendidikan atau aktivitas"
+                  searchPlaceholder="Cari pendidikan / aktivitas..."
+                  ariaLabel="Pendidikan atau aktivitas saat ini"
                 />
               </Field>
               <Field label="Kecamatan" required>
-                <Input
+                <SearchableSelect
                   value={profile.district}
-                  onChange={(e) => update('district', e.target.value)}
-                  placeholder="Kecamatan di Kabupaten Bogor"
+                  onChange={(value) => update('district', value)}
+                  options={BOGOR_DISTRICTS}
+                  disabled={locked}
+                  placeholder="Pilih kecamatan di Kabupaten Bogor"
+                  searchPlaceholder="Cari nama kecamatan..."
+                  ariaLabel="Kecamatan di Kabupaten Bogor"
                 />
               </Field>
               <div className="sm:col-span-2">
