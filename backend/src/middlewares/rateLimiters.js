@@ -1,5 +1,8 @@
+// Pembatas frekuensi request (rate limit) per jenis endpoint autentikasi.
+// Dipakai oleh: src/routes/auth.routes.js.
 const rateLimit = require('express-rate-limit');
 
+// Factory pembuat middleware express-rate-limit berdasarkan jendela waktu dan batas maksimal.
 const build = (windowMinutes, limit, message) =>
   rateLimit({
     windowMs: windowMinutes * 60 * 1000,

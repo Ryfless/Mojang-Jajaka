@@ -1,9 +1,12 @@
+// Definisi 7 rute /api/auth/*, pemasangan rate limiter, dan anotasi Swagger.
+// Memakai: src/controllers/auth.controller.js, src/middlewares/rateLimiters.js; dimount di: src/app.js, dibaca: src/config/swagger.js.
 const { Router } = require('express');
 const c = require('../controllers/auth.controller');
 const rl = require('../middlewares/rateLimiters');
 
 const router = Router();
 
+// Terapkan rate limiter umum ke seluruh endpoint /api/auth.
 router.use(rl.authLimiter);
 
 /**
@@ -32,6 +35,7 @@ router.use(rl.authLimiter);
  *       409: { description: Email sudah terdaftar }
  *       429: { $ref: '#/components/responses/TooManyRequests' }
  */
+// Daftarkan akun peserta baru dengan rate limit registrasi.
 router.post('/register', rl.registerLimiter, c.register);
 
 /**
@@ -59,6 +63,7 @@ router.post('/register', rl.registerLimiter, c.register);
  *       400: { description: Token tidak valid, sudah dipakai, atau kedaluwarsa }
  *       429: { $ref: '#/components/responses/TooManyRequests' }
  */
+// Verifikasi email menggunakan token dari direct link.
 router.get('/verify-email', c.verifyEmail);
 
 /**
@@ -82,6 +87,7 @@ router.get('/verify-email', c.verifyEmail);
  *       403: { description: Verifikasi reCAPTCHA gagal }
  *       429: { $ref: '#/components/responses/TooManyRequests' }
  */
+// Kirim ulang email verifikasi dengan pembatasan frekuensi kirim email.
 router.post('/resend-verification', rl.emailLimiter, c.resendVerification);
 
 /**
@@ -106,6 +112,7 @@ router.post('/resend-verification', rl.emailLimiter, c.resendVerification);
  *       403: { description: Email belum diverifikasi / reCAPTCHA gagal }
  *       429: { $ref: '#/components/responses/TooManyRequests' }
  */
+// Autentikasi login pengguna dengan pembatasan percobaan brute force.
 router.post('/login', rl.loginLimiter, c.login);
 
 /**
@@ -129,6 +136,7 @@ router.post('/login', rl.loginLimiter, c.login);
  *       403: { description: Verifikasi reCAPTCHA gagal }
  *       429: { $ref: '#/components/responses/TooManyRequests' }
  */
+// Kirim OTP reset password ke email dengan pembatasan frekuensi kirim email.
 router.post('/forgot-password', rl.emailLimiter, c.forgotPassword);
 
 /**
@@ -151,6 +159,7 @@ router.post('/forgot-password', rl.emailLimiter, c.forgotPassword);
  *       400: { description: OTP salah / kedaluwarsa }
  *       429: { description: Percobaan OTP melebihi batas }
  */
+// Validasi kode OTP 6 digit dengan pembatasan percobaan OTP.
 router.post('/verify-otp', rl.otpLimiter, c.verifyOtp);
 
 /**
@@ -173,6 +182,7 @@ router.post('/verify-otp', rl.otpLimiter, c.verifyOtp);
  *       400: { description: Validasi gagal / OTP tidak valid, belum diverifikasi, atau sudah dipakai }
  *       429: { description: Percobaan OTP melebihi batas }
  */
+// Perbarui kata sandi dengan OTP terverifikasi dan pembatasan percobaan OTP.
 router.post('/reset-password', rl.otpLimiter, c.resetPassword);
 
 module.exports = router;

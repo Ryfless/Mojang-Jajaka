@@ -1,12 +1,16 @@
+// Memuat dan memvalidasi variabel lingkungan dari backend/.env.
+// Dipakai oleh: src/server.js, src/config/{db,swagger}.js, src/services/auth.service.js, src/middlewares/errorHandler.js, dan src/utils/{crypto,mailer,recaptcha}.js.
 const path = require('path');
 require('dotenv').config({ path: path.resolve(__dirname, '../../.env'), quiet: true });
 
+// Pastikan seluruh variabel lingkungan wajib sudah terisi sebelum server jalan.
 const required = ['DATABASE_URL', 'JWT_SECRET', 'RECAPTCHA_SECRET_KEY', 'SMTP_HOST', 'SMTP_USER', 'SMTP_PASS'];
 const missing = required.filter((key) => !process.env[key]);
 if (missing.length) {
   throw new Error(`Environment variable wajib belum diisi: ${missing.join(', ')}`);
 }
 
+// Ubah nilai string env menjadi integer dengan nilai default jika tidak valid.
 const toInt = (value, fallback) => {
   const n = Number.parseInt(value, 10);
   return Number.isNaN(n) ? fallback : n;

@@ -1,6 +1,9 @@
+// Konfigurasi Nodemailer SMTP dan pengiriman email verifikasi maupun OTP.
+// Memakai: src/config/env.js; dipakai oleh: src/services/auth.service.js.
 const nodemailer = require('nodemailer');
 const env = require('../config/env');
 
+// Buat transporter SMTP menggunakan kredensial dari env.
 const transporter = nodemailer.createTransport({
   host: env.smtp.host,
   port: env.smtp.port,
@@ -8,9 +11,11 @@ const transporter = nodemailer.createTransport({
   auth: { user: env.smtp.user, pass: env.smtp.pass },
 });
 
+// Escape karakter HTML agar input nama pengguna aman dirender di template email.
 const escapeHtml = (s) =>
   String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
+// Bungkus konten email dalam tata letak HTML standar MOKA.
 const layout = (title, body) => `
 <div style="font-family:Arial,sans-serif;max-width:520px;margin:auto;padding:24px;border:1px solid #eee;border-radius:8px">
   <h2 style="color:#7a1f1f;margin-top:0">${title}</h2>
@@ -19,6 +24,7 @@ const layout = (title, body) => `
   <p style="font-size:12px;color:#888">Email ini dikirim otomatis oleh MOKA Kabupaten Bogor. Abaikan jika Anda tidak merasa melakukan permintaan ini.</p>
 </div>`;
 
+// Kirim email berisi direct link verifikasi akun yang berlaku sementara.
 const sendVerificationEmail = async ({ to, name, link, expiresMinutes }) => {
   const safeName = escapeHtml(name);
   await transporter.sendMail({
@@ -36,6 +42,7 @@ const sendVerificationEmail = async ({ to, name, link, expiresMinutes }) => {
   });
 };
 
+// Kirim email berisi kode OTP 6 digit untuk alur reset kata sandi.
 const sendOtpEmail = async ({ to, name, otp, expiresMinutes }) => {
   const safeName = escapeHtml(name);
   await transporter.sendMail({

@@ -1,7 +1,10 @@
+// Konfigurasi spesifikasi OpenAPI 3.0 & skema Swagger UI.
+// Memakai: src/config/env.js, membaca anotasi @openapi di src/routes/*.js; dipakai oleh: src/app.js.
 const path = require('path');
 const swaggerJsdoc = require('swagger-jsdoc');
 const env = require('./env');
 
+// Definisi metadata API, skema request/response, dan lokasi anotasi rute Swagger.
 const options = {
   definition: {
     openapi: '3.0.3',

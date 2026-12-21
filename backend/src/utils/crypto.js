@@ -1,3 +1,5 @@
+// Helper kriptografi untuk token verifikasi, hash SHA-256, OTP 6 digit, dan perbandingan aman.
+// Memakai: src/config/env.js; dipakai oleh: src/services/auth.service.js.
 const crypto = require('crypto');
 const env = require('../config/env');
 

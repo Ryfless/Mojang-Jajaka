@@ -1,3 +1,5 @@
+// Verifikasi token Google reCAPTCHA ke API siteverify.
+// Memakai: src/config/env.js dan src/utils/httpError.js; dipakai oleh: src/controllers/auth.controller.js.
 const env = require('../config/env');
 const HttpError = require('./httpError');
 

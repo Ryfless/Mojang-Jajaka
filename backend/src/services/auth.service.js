@@ -1,3 +1,5 @@
+// Logika bisnis inti User Management (DB, bcrypt, JWT, token/OTP, email); dipanggil oleh: src/controllers/auth.controller.js.
+// Memakai: src/config/{env,db}.js, src/utils/{httpError,crypto,mailer}.js, serta tabel di db/schema.sql.
 const crypto = require('crypto');
 const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
@@ -14,8 +16,10 @@ const INVALID_OTP = 'Kode OTP tidak valid atau sudah kedaluwarsa';
 // Hash dummy agar waktu respons login tetap konsisten walau email tidak terdaftar.
 const DUMMY_HASH = bcrypt.hashSync('dummy-password-for-timing', BCRYPT_ROUNDS);
 
+// Ringkas data user untuk respons API tanpa field sensitif seperti password_hash.
 const toPublicUser = (u) => ({ id: u.id, name: u.name, email: u.email, role: u.role });
 
+// Cari satu baris user berdasarkan email (bisa memakai client transaksi atau pool default).
 const findUserByEmail = async (email, client = db) => {
   const { rows } = await client.query('SELECT * FROM users WHERE email = $1 LIMIT 1', [email]);
   return rows[0] || null;
@@ -45,6 +49,7 @@ const issueVerificationLink = async (user) => {
   });
 };
 
+// Daftarkan user baru dengan password ter-hash lalu kirim link verifikasi ke email.
 const register = async ({ name, email, password }) => {
   if (await findUserByEmail(email)) {
     throw new HttpError(409, 'Email sudah terdaftar', { email: 'Email sudah terdaftar' });
@@ -74,6 +79,7 @@ const register = async ({ name, email, password }) => {
   return { user, emailSent: true };
 };
 
+// Verifikasi email menggunakan token mentah sekali pakai dan aktifkan akun user.
 const verifyEmail = async ({ token }) => {
   return db.withTransaction(async (client) => {
     const { rows } = await client.query(
@@ -95,6 +101,7 @@ const verifyEmail = async ({ token }) => {
   });
 };
 
+// Kirim ulang link verifikasi jika akun terdaftar dan email belum terverifikasi.
 const resendVerification = async ({ email }) => {
   const user = await findUserByEmail(email);
   // Respons generik untuk mencegah email enumeration; hanya kirim bila akun ada & belum terverifikasi.
@@ -103,6 +110,7 @@ const resendVerification = async ({ email }) => {
   }
 };
 
+// Cocokkan kredensial, pastikan email sudah terverifikasi, lalu terbitkan JWT.
 const login = async ({ email, password }) => {
   const user = await findUserByEmail(email);
   const valid = await bcrypt.compare(password, user ? user.password_hash : DUMMY_HASH);
@@ -122,6 +130,7 @@ const login = async ({ email, password }) => {
   return { accessToken, tokenType: 'Bearer', expiresIn: env.jwtExpiresIn, user: publicUser };
 };
 
+// Buat OTP 6 digit baru (batalkan OTP lama) lalu kirim ke email user terverifikasi.
 const forgotPassword = async ({ email }) => {
   const user = await findUserByEmail(email);
   if (!user || !user.email_verified_at) return; // respons tetap generik
@@ -182,8 +191,8 @@ const matchOtp = async (client, userId, otp) => {
   return { record };
 };
 
-// Catatan: transaksi harus COMMIT walau OTP salah agar increment attempts tersimpan,
-// sehingga error dilempar SETELAH transaksi selesai.
+// Verifikasi OTP pengguna dan catat waktu verifikasi tanpa langsung memakainya.
+// Transaksi harus COMMIT walau OTP salah agar increment attempts tersimpan, error dilempar setelah transaksi.
 const verifyOtp = async ({ email, otp }) => {
   const user = await findUserByEmail(email);
   if (!user) throw new HttpError(400, INVALID_OTP);
@@ -199,6 +208,7 @@ const verifyOtp = async ({ email, otp }) => {
   if (result.error) throw result.error;
 };
 
+// Perbarui password user memakai OTP yang sudah diverifikasi lalu tandai OTP terpakai.
 const resetPassword = async ({ email, otp, newPassword }) => {
   const user = await findUserByEmail(email);
   if (!user) throw new HttpError(400, INVALID_OTP);

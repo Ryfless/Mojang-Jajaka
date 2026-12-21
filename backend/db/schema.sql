@@ -1,5 +1,5 @@
--- Skema minimal modul User Management MOKA (PostgreSQL / Supabase)
--- Aman dijalankan ulang (IF NOT EXISTS).
+-- Skema minimal modul User Management MOKA (PostgreSQL / Supabase), aman dijalankan ulang (IF NOT EXISTS).
+-- Ke-3 tabel ini diakses oleh src/services/auth.service.js melalui koneksi pool di src/config/db.js.
 
 CREATE TABLE IF NOT EXISTS users (
   id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),

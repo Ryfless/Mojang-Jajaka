@@ -1,6 +1,9 @@
+// Mengelola connection pool PostgreSQL dan helper transaksi.
+// Memakai: src/config/env.js; dipakai oleh: src/server.js dan src/services/auth.service.js.
 const { Pool } = require('pg');
 const env = require('./env');
 
+// Inisialisasi pool koneksi ke database PostgreSQL/Supabase.
 const pool = new Pool({
   connectionString: env.databaseUrl,
   ssl: env.databaseSsl ? { rejectUnauthorized: false } : false,
@@ -12,6 +15,7 @@ pool.on('error', (err) => {
   console.error('[db] Unexpected pool error:', err.message);
 });
 
+// Jalankan satu query SQL langsung melalui pool.
 const query = (text, params) => pool.query(text, params);
 
 /** Jalankan beberapa query dalam satu transaksi. */
