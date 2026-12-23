@@ -572,6 +572,7 @@ export default function CommitteeViews({ data, page, navigate, refresh, notify }
             )}
             {tab === 'ai' && (
               <AICVSimulation
+                applicationId={app.id}
                 hasCV={docs.some((doc) => doc.kind === 'cv')}
                 onViewCV={() => {
                   setTab('documents')
@@ -843,6 +844,7 @@ export default function CommitteeViews({ data, page, navigate, refresh, notify }
                                 'schedule',
                                 {
                                   ...item,
+                                  status: 'cancelled',
                                   cancelled: true,
                                 },
                                 'committee',

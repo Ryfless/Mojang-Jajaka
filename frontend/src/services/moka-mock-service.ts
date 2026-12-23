@@ -7,6 +7,12 @@ import { documentTypes, uploadDocumentTypes } from '@/lib/moka'
 import { registrationIsClosed, selectionIsOpen } from '@/lib/moka-policy'
 import { currentDocuments, documentReviewState, relationID } from '@/lib/moka-review'
 import { DEFAULT_THEME, applyThemeToDocument, resolveTheme } from '@/lib/theme'
+import {
+  apiMokaRequest,
+  apiUploadAvatar,
+  apiUploadDocument,
+  isBackendEnabled,
+} from './moka-api-client'
 import type {
   Application,
   ApplicationCategory,
@@ -24,6 +30,9 @@ import type {
 const STORAGE_KEY = 'moka_frontend_state_v5'
 const MAX_LOCALSTORAGE_FILE_BYTES = 400_000
 const inMemoryFileUrls = new Map<string, string>()
+
+// Aktifkan mode integrasi backend nyata bila VITE_API_BASE_URL terisi di frontend/.env.
+export const isBackendMode = isBackendEnabled()
 
 function loadState(): MokaStoreState {
   if (typeof window === 'undefined') return createInitialMockState()
@@ -378,6 +387,9 @@ export async function uploadMockDocument(
   file: File,
   onProgress?: (progress: number) => void,
 ): Promise<{ success: true; document: MokaDocument }> {
+  if (isBackendMode) {
+    return apiUploadDocument(kind, file, onProgress)
+  }
   if (!uploadDocumentTypes.some((type) => type.key === kind)) {
     throw new Error('Template hanya untuk diunduh dan tidak perlu diunggah kembali.')
   }
@@ -458,6 +470,9 @@ export async function uploadMockDocument(
 }
 
 export async function uploadMockAvatar(file: File): Promise<{ success: true }> {
+  if (isBackendMode) {
+    return apiUploadAvatar(file)
+  }
   if (!file.size || !['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
     throw new Error('Foto profil harus berupa gambar JPG, PNG, atau WebP yang valid.')
   }
@@ -495,6 +510,9 @@ export async function mokaApi(
   roleContext?: MokaRole,
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
 ): Promise<any> {
+  if (isBackendMode) {
+    return apiMokaRequest(action, data, roleContext)
+  }
   const state = loadState()
   const payload = (data ?? {}) as Record<string, unknown>
 

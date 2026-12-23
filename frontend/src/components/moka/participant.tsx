@@ -335,7 +335,7 @@ export default function ParticipantViews(props: ParticipantProps) {
     setBusy(true)
     setError('')
     try {
-      await mokaApi('submit', {}, 'participant')
+      await mokaApi('submit', { declaration: true }, 'participant')
       await refresh()
       setConfirm(false)
       navigate(onboarding ? 'dashboard' : 'status')

@@ -20,7 +20,8 @@ import {
   ShieldCheck,
 } from 'lucide-react'
 import { applyThemeToDocument, resolveTheme } from '@/lib/theme'
-import { getCurrentSettings, mokaApi } from '@/services/moka-mock-service'
+import { apiFetchPublicTheme } from '@/services/moka-api-client'
+import { getCurrentSettings, isBackendMode, mokaApi } from '@/services/moka-mock-service'
 import Assistant from './assistant'
 import { Alert, AppLink, Button, Field, Input, Modal, Text } from './ui'
 
@@ -45,7 +46,7 @@ function formatClock(totalSeconds: number): string {
 
 export default function ForgotPasswordFlow() {
   const navigate = useNavigate()
-  const [settings] = useState(() => getCurrentSettings())
+  const [settings, setSettings] = useState(() => getCurrentSettings())
   const resolvedTheme = resolveTheme(settings.theme)
   const eventYear = resolvedTheme.eventYear || settings.eventYear || '2026'
 
@@ -76,6 +77,25 @@ export default function ForgotPasswordFlow() {
   useEffect(() => {
     applyThemeToDocument(settings.theme)
   }, [settings.theme])
+
+  useEffect(() => {
+    if (!isBackendMode) return
+    let active = true
+    apiFetchPublicTheme()
+      .then((res) => {
+        if (!active || !res.theme) return
+        setSettings((prev) => ({
+          ...prev,
+          theme: res.theme,
+          eventYear: res.eventYear || prev.eventYear,
+        }))
+        applyThemeToDocument(res.theme)
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [])
 
   useEffect(() => {
     if (step !== 'otp') return
@@ -112,8 +132,8 @@ export default function ForgotPasswordFlow() {
   function applyOtpPayload(res: OtpRequestResponse) {
     setEmail(res.email)
     setMaskedEmail(res.maskedEmail)
-    setSimulatedOtp(res.simulatedOtp)
-    setAccountMatched(res.accountMatched)
+    setSimulatedOtp(res.simulatedOtp || '')
+    setAccountMatched(Boolean(res.accountMatched))
     setExpiresAt(res.expiresAt)
     setResendAvailableAt(res.resendAvailableAt)
     setNowMs(Date.now())
@@ -386,7 +406,7 @@ export default function ForgotPasswordFlow() {
                         setEmail(e.target.value)
                         if (error) setError('')
                       }}
-                      placeholder="nama@email.com (atau panitia@...)"
+                      placeholder={isBackendMode ? 'nama@email.com' : 'nama@email.com (atau panitia@...)'}
                       className="!pl-11"
                     />
                   </span>
@@ -482,33 +502,35 @@ export default function ForgotPasswordFlow() {
                   </div>
                 </div>
 
-                <div className="rounded-lg border border-gold/40 bg-canvas/55 p-3.5 text-xs">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-ink">
-                      <ShieldCheck size={14} className="text-brand" />
-                      Mode Simulasi Frontend
-                    </span>
-                    <span className="text-[10px] text-muted">
-                      {accountMatched ? 'Akun terdaftar' : 'Simulasi email'}
-                    </span>
-                  </div>
-                  <div className="mt-2.5 flex items-center justify-between gap-3 rounded-md border border-line bg-paper px-3 py-2">
-                    <div>
-                      <span className="block text-[10px] text-muted">Kode OTP aktif</span>
-                      <span className="font-sans text-base font-semibold tracking-[0.22em] tabular-nums text-ink">
-                        {simulatedOtp}
+                {Boolean(simulatedOtp) && (
+                  <div className="rounded-lg border border-gold/40 bg-canvas/55 p-3.5 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-ink">
+                        <ShieldCheck size={14} className="text-brand" />
+                        Mode Simulasi Frontend
+                      </span>
+                      <span className="text-[10px] text-muted">
+                        {accountMatched ? 'Akun terdaftar' : 'Simulasi email'}
                       </span>
                     </div>
-                    <Button
-                      variant="secondary"
-                      className="!min-h-8 !gap-1.5 !px-2.5 !py-1 !text-[11px]"
-                      onClick={() => void copySimulatedOtp()}
-                    >
-                      {copied ? <Check size={13} className="text-success" /> : <Copy size={13} />}
-                      {copied ? 'Tersalin' : 'Salin kode'}
-                    </Button>
+                    <div className="mt-2.5 flex items-center justify-between gap-3 rounded-md border border-line bg-paper px-3 py-2">
+                      <div>
+                        <span className="block text-[10px] text-muted">Kode OTP aktif</span>
+                        <span className="font-sans text-base font-semibold tracking-[0.22em] tabular-nums text-ink">
+                          {simulatedOtp}
+                        </span>
+                      </div>
+                      <Button
+                        variant="secondary"
+                        className="!min-h-8 !gap-1.5 !px-2.5 !py-1 !text-[11px]"
+                        onClick={() => void copySimulatedOtp()}
+                      >
+                        {copied ? <Check size={13} className="text-success" /> : <Copy size={13} />}
+                        {copied ? 'Tersalin' : 'Salin kode'}
+                      </Button>
+                    </div>
                   </div>
-                </div>
+                )}
 
                 <Button
                   type="submit"
@@ -699,8 +721,12 @@ export default function ForgotPasswordFlow() {
       >
         <Text className="text-sm leading-7 text-muted">
           {info === 'privacy'
-            ? 'Seluruh data dan sesi OTP pada prototipe ini hanya disimpan sementara di browser Anda (localStorage) untuk keperluan simulasi frontend tanpa koneksi ke database server.'
-            : 'Pada halaman ini Anda dapat menguji alur pemulihan kata sandi dengan kode OTP 6 digit simulasi yang ditampilkan langsung pada panel Mode Simulasi Frontend.'}
+            ? isBackendMode
+              ? 'Permintaan pemulihan kata sandi dan kode OTP diproses secara aman pada server MOKA serta dikirim ke email terdaftar Anda.'
+              : 'Seluruh data dan sesi OTP pada prototipe ini hanya disimpan sementara di browser Anda (localStorage) untuk keperluan simulasi frontend tanpa koneksi ke database server.'
+            : isBackendMode
+              ? 'Masukkan email akun terdaftar Anda untuk menerima kode OTP 6 digit melalui email, lalu ikuti langkah verifikasi hingga kata sandi baru tersimpan.'
+              : 'Pada halaman ini Anda dapat menguji alur pemulihan kata sandi dengan kode OTP 6 digit simulasi yang ditampilkan langsung pada panel Mode Simulasi Frontend.'}
         </Text>
         <Button className="mt-6 w-full" onClick={() => setInfo('')}>
           Mengerti

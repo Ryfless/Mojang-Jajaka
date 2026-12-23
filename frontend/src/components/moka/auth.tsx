@@ -3,7 +3,8 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { ArrowRight, Eye, EyeOff, LockKeyhole, Mail, ShieldCheck, UserRound } from 'lucide-react'
 import { registrationIsClosed } from '@/lib/moka-policy'
 import { applyThemeToDocument, resolveTheme } from '@/lib/theme'
-import { getCurrentSettings, mokaApi } from '@/services/moka-mock-service'
+import { ApiError, apiFetchPublicPolicy, apiResendVerification } from '@/services/moka-api-client'
+import { getCurrentSettings, isBackendMode, mokaApi } from '@/services/moka-mock-service'
 import { dateLabel } from './types'
 import { Alert, AppLink, Button, Checkbox, Field, Input, Modal, Text } from './ui'
 import Assistant from './assistant'
@@ -15,7 +16,7 @@ export default function AuthPage({ register = false }: { register?: boolean }) {
     prefillEmail?: string
     passwordResetSuccess?: boolean
   } | null
-  const [settings] = useState(() => getCurrentSettings())
+  const [settings, setSettings] = useState(() => getCurrentSettings())
   const resolvedTheme = resolveTheme(settings.theme)
   const eventYear = resolvedTheme.eventYear || settings.eventYear || '2026'
   const regClosed = register && registrationIsClosed(settings)
@@ -23,6 +24,10 @@ export default function AuthPage({ register = false }: { register?: boolean }) {
   const [resetNotice, setResetNotice] = useState(() =>
     !register ? Boolean(routeState?.passwordResetSuccess) : false,
   )
+  const [registerSuccess, setRegisterSuccess] = useState('')
+  const [needsVerification, setNeedsVerification] = useState(false)
+  const [resendingVerification, setResendingVerification] = useState(false)
+  const [resendNotice, setResendNotice] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [showConfirmPassword, setShowConfirmPassword] = useState(false)
   const [remember, setRemember] = useState(false)
@@ -35,19 +40,68 @@ export default function AuthPage({ register = false }: { register?: boolean }) {
     applyThemeToDocument(settings.theme)
   }, [settings.theme])
 
+  useEffect(() => {
+    if (!isBackendMode) return
+    let active = true
+    apiFetchPublicPolicy()
+      .then((res) => {
+        if (!active || !res.settings) return
+        setSettings(res.settings)
+        applyThemeToDocument(res.settings.theme)
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [])
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (regClosed) return
     setError('')
+    setRegisterSuccess('')
+    setNeedsVerification(false)
+    setResendNotice('')
     const data = Object.fromEntries(new FormData(event.currentTarget))
     setBusy(true)
     try {
-      const { user } = await mokaApi(register ? 'signup' : 'login', { ...data, remember })
-      navigate(user.role === 'committee' ? '/panitia' : '/peserta')
+      const res = await mokaApi(register ? 'signup' : 'login', { ...data, remember })
+      if (register && res.requiresEmailVerification) {
+        setRegisterSuccess(
+          res.message ||
+            'Registrasi berhasil. Silakan cek kotak masuk email Anda dan klik link verifikasi sebelum login.',
+        )
+        setNeedsVerification(true)
+        return
+      }
+      navigate(res.user.role === 'committee' ? '/panitia' : '/peserta')
+    } catch (e) {
+      const err = e as Error
+      setError(err.message)
+      if (!register && e instanceof ApiError && e.status === 403 && /diverifikasi/i.test(err.message)) {
+        setNeedsVerification(true)
+      }
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function resendVerificationEmail() {
+    const trimmedEmail = email.trim()
+    if (!trimmedEmail || resendingVerification) return
+    setResendingVerification(true)
+    setError('')
+    setResendNotice('')
+    try {
+      const res = await apiResendVerification(trimmedEmail)
+      setResendNotice(
+        res.message ||
+          'Jika email terdaftar dan belum diverifikasi, link verifikasi baru telah dikirim.',
+      )
     } catch (e) {
       setError((e as Error).message)
     } finally {
-      setBusy(false)
+      setResendingVerification(false)
     }
   }
 
@@ -103,10 +157,34 @@ export default function AuthPage({ register = false }: { register?: boolean }) {
                 barumu.
               </Alert>
             )}
+            {registerSuccess && register && (
+              <Alert tone="success" className="!text-xs lg:col-span-2">
+                {registerSuccess}
+              </Alert>
+            )}
+            {resendNotice && (
+              <Alert tone="success" className={`!text-xs ${register ? 'lg:col-span-2' : ''}`}>
+                {resendNotice}
+              </Alert>
+            )}
             {error && (
               <Alert tone="error" className={register ? 'lg:col-span-2' : ''}>
                 {error}
               </Alert>
+            )}
+            {isBackendMode && needsVerification && email.trim() && (
+              <div className={register ? 'lg:col-span-2' : ''}>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  busy={resendingVerification}
+                  disabled={resendingVerification}
+                  onClick={() => void resendVerificationEmail()}
+                  className="w-full !min-h-10 !text-xs"
+                >
+                  Kirim ulang email verifikasi
+                </Button>
+              </div>
             )}
             <fieldset disabled={regClosed} className="contents">
               {register && (
@@ -119,7 +197,11 @@ export default function AuthPage({ register = false }: { register?: boolean }) {
                     <Input
                       name="name"
                       autoComplete="name"
-                      placeholder="Sesuai identitas (opsional di demo)"
+                      placeholder={
+                        isBackendMode
+                          ? 'Nama lengkap sesuai identitas'
+                          : 'Sesuai identitas (opsional di demo)'
+                      }
                       maxLength={150}
                       className="!pl-11"
                     />
@@ -141,8 +223,10 @@ export default function AuthPage({ register = false }: { register?: boolean }) {
                     onChange={(e) => {
                       setEmail(e.target.value)
                       if (resetNotice) setResetNotice(false)
+                      if (needsVerification) setNeedsVerification(false)
+                      if (resendNotice) setResendNotice('')
                     }}
-                    placeholder="nama@email.com (atau panitia@...)"
+                    placeholder={isBackendMode ? 'nama@email.com' : 'nama@email.com (atau panitia@...)'}
                     className="!pl-11"
                   />
                 </span>
@@ -157,7 +241,13 @@ export default function AuthPage({ register = false }: { register?: boolean }) {
                   <Input
                     name="password"
                     type={showPassword ? 'text' : 'password'}
-                    placeholder={register ? 'Buat kata sandi' : 'Bebas / lewati di mode demo'}
+                    placeholder={
+                      register
+                        ? 'Buat kata sandi'
+                        : isBackendMode
+                          ? 'Masukkan kata sandi'
+                          : 'Bebas / lewati di mode demo'
+                    }
                     autoComplete={register ? 'new-password' : 'current-password'}
                     maxLength={200}
                     className="!px-11"
@@ -205,7 +295,9 @@ export default function AuthPage({ register = false }: { register?: boolean }) {
               {register ? (
                 <div className="lg:col-span-2 [&>label]:text-xs [&>label]:leading-5">
                   <Checkbox checked={consent} onChange={setConsent} disabled={regClosed}>
-                    Saya menyetujui penggunaan data simulasi untuk proses pendaftaran MOKA.{' '}
+                    {isBackendMode
+                      ? 'Saya menyetujui pengolahan data untuk proses pendaftaran MOKA Kabupaten Bogor.'
+                      : 'Saya menyetujui penggunaan data simulasi untuk proses pendaftaran MOKA.'}{' '}
                     <Button
                       variant="ghost"
                       className="!min-h-0 !p-0 !text-xs"
@@ -238,7 +330,9 @@ export default function AuthPage({ register = false }: { register?: boolean }) {
                   {regClosed
                     ? 'Pendaftaran sudah ditutup'
                     : register
-                      ? 'Buat akun & masuk wizard'
+                      ? isBackendMode
+                        ? 'Daftar akun peserta'
+                        : 'Buat akun & masuk wizard'
                       : 'Masuk ke MOKA'}
                 </span>
                 <ArrowRight size={17} strokeWidth={1.5} />
@@ -259,7 +353,7 @@ export default function AuthPage({ register = false }: { register?: boolean }) {
             {register ? 'Masuk ke akunmu' : 'Daftar sebagai peserta'}
             <ArrowRight size={15} />
           </AppLink>
-          {!register && (
+          {!register && !isBackendMode && (
             <div className="auth-access-note mt-5 flex items-start justify-center gap-2 text-muted">
               <ShieldCheck size={14} strokeWidth={1.5} className="mt-0.5 shrink-0" />
               <Text className="max-w-72 text-center text-[10px] leading-[1.8]">
@@ -298,8 +392,12 @@ export default function AuthPage({ register = false }: { register?: boolean }) {
       >
         <Text className="text-sm leading-7 text-muted">
           {info === 'privacy'
-            ? 'Seluruh data dan berkas pada prototipe ini hanya disimpan sementara di browser Anda (localStorage) untuk keperluan simulasi frontend tanpa koneksi ke database server.'
-            : 'Gunakan MOKA Assistant untuk panduan persyaratan, template, dan unggahan, atau masuk langsung menggunakan email peserta maupun panitia@... lalu berpindah peran lewat sidebar.'}
+            ? isBackendMode
+              ? 'Data akun, formulir, dan berkas Anda disimpan secara aman pada server MOKA dengan sesi cookie HttpOnly yang terlindungi sesuai kebijakan privasi panitia.'
+              : 'Seluruh data dan berkas pada prototipe ini hanya disimpan sementara di browser Anda (localStorage) untuk keperluan simulasi frontend tanpa koneksi ke database server.'
+            : isBackendMode
+              ? 'Gunakan MOKA Assistant untuk panduan persyaratan, template, dan unggahan. Setelah mendaftar, verifikasi email melalui tautan yang dikirimkan sebelum masuk ke portal.'
+              : 'Gunakan MOKA Assistant untuk panduan persyaratan, template, dan unggahan, atau masuk langsung menggunakan email peserta maupun panitia@... lalu berpindah peran lewat sidebar.'}
         </Text>
         <Button className="mt-6 w-full" onClick={() => setInfo('')}>
           Mengerti
