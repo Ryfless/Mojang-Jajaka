@@ -87,18 +87,27 @@ const validateVerifyOtp = (body = {}) => {
   return { email, otp };
 };
 
-// Validasi input body untuk simpan kata sandi baru beserta OTP-nya.
+// Validasi input body untuk simpan kata sandi baru memakai OTP atau resetToken.
 const validateResetPassword = (body = {}) => {
   const email = normalizeEmail(body.email);
   const otp = str(body.otp).trim();
-  const newPassword = str(body.newPassword);
+  const resetToken = str(body.resetToken).trim();
+  const newPassword = str(body.newPassword || body.password);
   const confirmPassword = str(body.confirmPassword);
   const errors = {};
   checkEmail(email, errors);
-  checkOtp(otp, errors);
+
+  if (!otp && !resetToken) {
+    errors.otp = 'Kode OTP atau resetToken wajib diisi';
+  } else if (otp) {
+    checkOtp(otp, errors);
+  } else if (resetToken.length < 16 || resetToken.length > 128) {
+    errors.resetToken = 'Format resetToken tidak valid';
+  }
+
   checkPassword('newPassword', newPassword, confirmPassword, errors);
   throwIfErrors(errors);
-  return { email, otp, newPassword };
+  return { email, otp: otp || null, resetToken: resetToken || null, newPassword };
 };
 
 // Validasi format token verifikasi email 64 karakter hex dari parameter query URL.

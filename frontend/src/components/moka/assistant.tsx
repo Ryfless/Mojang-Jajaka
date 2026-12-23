@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { ArrowUp, ChevronDown, MessageCircle, X } from 'lucide-react'
+import { ArrowUp, ChevronDown, Loader2, MessageCircle, X } from 'lucide-react'
+import { apiAskAssistant, apiFetchPublicFaq } from '@/services/moka-api-client'
+import { isBackendMode } from '@/services/moka-mock-service'
 import { Button, Input, Text } from './ui'
 
 const suggestions = [
@@ -36,18 +38,46 @@ export default function Assistant() {
     { role: 'assistant', content: welcome },
   ])
   const [query, setQuery] = useState('')
+  const [sending, setSending] = useState(false)
+  const [faqSuggestions, setFaqSuggestions] = useState<string[]>(suggestions)
   const bottom = useRef<HTMLDivElement>(null)
   useEffect(() => {
     bottom.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
-  }, [messages])
-  const send = (value: string) => {
-    if (!value.trim()) return
-    setMessages((previous) => [
-      ...previous,
-      { role: 'user', content: value.trim() },
-      { role: 'assistant', content: answer(value) },
-    ])
+  }, [messages, sending])
+  useEffect(() => {
+    if (!isBackendMode) return
+    let active = true
+    apiFetchPublicFaq()
+      .then((res) => {
+        if (active && res.suggestions?.length) setFaqSuggestions(res.suggestions)
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [])
+  const send = async (value: string) => {
+    const trimmed = value.trim()
+    if (!trimmed || sending) return
     setQuery('')
+    if (!isBackendMode) {
+      setMessages((previous) => [
+        ...previous,
+        { role: 'user', content: trimmed },
+        { role: 'assistant', content: answer(trimmed) },
+      ])
+      return
+    }
+    setMessages((previous) => [...previous, { role: 'user', content: trimmed }])
+    setSending(true)
+    try {
+      const res = await apiAskAssistant(trimmed)
+      setMessages((previous) => [...previous, { role: 'assistant', content: res.answer }])
+    } catch {
+      setMessages((previous) => [...previous, { role: 'assistant', content: answer(trimmed) }])
+    } finally {
+      setSending(false)
+    }
   }
   return (
     <div className="assistant-container fixed bottom-6 right-6 z-40">
@@ -88,12 +118,23 @@ export default function Assistant() {
                 {message.content}
               </div>
             ))}
-            {messages.length === 1 && (
+            {sending && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="flex max-w-[94%] items-center gap-2 rounded-xl rounded-tl-sm bg-canvas p-3.5 text-xs leading-6 text-muted"
+              >
+                <Loader2 size={14} className="shrink-0 animate-spin text-brand" />
+                <span>MOKA Assistant sedang menyiapkan jawaban…</span>
+              </div>
+            )}
+            {messages.length === 1 && !sending && (
               <div className="space-y-2 pt-1">
-                {suggestions.map((suggestion) => (
+                {faqSuggestions.map((suggestion) => (
                   <Button
                     key={suggestion}
                     variant="secondary"
+                    disabled={sending}
                     className="!min-h-9 w-full !justify-start !px-3 !py-2 !text-left !text-xs !font-normal"
                     onClick={() => send(suggestion)}
                   >
@@ -125,7 +166,7 @@ export default function Assistant() {
                 type="submit"
                 className="absolute bottom-1.5 right-1.5 !size-8 !min-h-8 !rounded-md !p-0"
                 aria-label="Kirim pertanyaan"
-                disabled={!query.trim()}
+                disabled={!query.trim() || sending}
               >
                 <ArrowUp size={16} />
               </Button>

@@ -25,6 +25,32 @@ const findUserByEmail = async (email, client = db) => {
   return rows[0] || null;
 };
 
+// Ubah format durasi JWT (mis. '1d', '12h', '30m', '3600s') menjadi milidetik.
+const parseDurationMs = (value, fallbackMs) => {
+  if (typeof value === 'number' && Number.isFinite(value)) return value * 1000;
+  const match = /^(\d+)\s*([smhd]?)$/i.exec(String(value || '').trim());
+  if (!match) return fallbackMs;
+  const amount = Number.parseInt(match[1], 10);
+  const unit = match[2].toLowerCase();
+  const factor = { s: 1000, m: 60000, h: 3600000, d: 86400000, '': 1000 }[unit];
+  return amount * factor;
+};
+
+// Tolak registrasi baru jika registration_deadline pada tabel settings sudah lewat (abaikan jika tabel belum ada).
+const checkRegistrationOpen = async () => {
+  let rows;
+  try {
+    ({ rows } = await db.query('SELECT registration_deadline FROM settings LIMIT 1'));
+  } catch (err) {
+    if (err.code === '42P01') return;
+    throw err;
+  }
+  const deadline = rows[0]?.registration_deadline;
+  if (deadline && Date.parse(deadline) <= Date.now()) {
+    throw new HttpError(403, 'Batas akhir pendaftaran telah berakhir. Pendaftaran peserta baru sudah ditutup.');
+  }
+};
+
 /** Batalkan token lama, buat token baru, lalu kirim direct link verifikasi. */
 const issueVerificationLink = async (user) => {
   const rawToken = generateToken(32);
@@ -51,6 +77,7 @@ const issueVerificationLink = async (user) => {
 
 // Daftarkan user baru dengan password ter-hash lalu kirim link verifikasi ke email.
 const register = async ({ name, email, password }) => {
+  await checkRegistrationOpen();
   if (await findUserByEmail(email)) {
     throw new HttpError(409, 'Email sudah terdaftar', { email: 'Email sudah terdaftar' });
   }
@@ -124,16 +151,61 @@ const login = async ({ email, password }) => {
   }
 
   const publicUser = toPublicUser(user);
-  const accessToken = jwt.sign({ sub: user.id, email: user.email, role: user.role }, env.jwtSecret, {
-    expiresIn: env.jwtExpiresIn,
-  });
-  return { accessToken, tokenType: 'Bearer', expiresIn: env.jwtExpiresIn, user: publicUser };
+  const sessionId = crypto.randomUUID();
+  const maxAgeMs = parseDurationMs(env.jwtExpiresIn, 86400000);
+  const expiresAt = new Date(Date.now() + maxAgeMs);
+  await db.query(
+    `INSERT INTO user_sessions (id, user_id, role, last_activity_at, expires_at, created_at)
+     VALUES ($1, $2, $3, NOW(), $4, NOW())`,
+    [sessionId, user.id, user.role, expiresAt],
+  );
+
+  const accessToken = jwt.sign(
+    { sub: user.id, jti: sessionId, email: user.email, role: user.role },
+    env.jwtSecret,
+    { expiresIn: env.jwtExpiresIn },
+  );
+  return { accessToken, tokenType: 'Bearer', expiresIn: env.jwtExpiresIn, maxAgeMs, user: publicUser };
 };
 
-// Buat OTP 6 digit baru (batalkan OTP lama) lalu kirim ke email user terverifikasi.
+// Cabut sesi aktif di tabel user_sessions saat pengguna logout.
+const logout = async (sessionId) => {
+  await db.query('UPDATE user_sessions SET revoked_at = COALESCE(revoked_at, NOW()) WHERE id = $1', [sessionId]);
+};
+
+// Ambil data profil akun aktif dari database tanpa field sensitif.
+const getMe = async (userId) => {
+  const { rows } = await db.query(
+    'SELECT id, name, email, role, email_verified_at FROM users WHERE id = $1 LIMIT 1',
+    [userId],
+  );
+  const user = rows[0];
+  if (!user) throw new HttpError(404, 'Akun pengguna tidak ditemukan.');
+  return { ...toPublicUser(user), emailVerifiedAt: user.email_verified_at };
+};
+
+// Buat OTP 6 digit baru (dengan cek masa blokir & jeda resend) lalu kirim ke email user terverifikasi.
 const forgotPassword = async ({ email }) => {
   const user = await findUserByEmail(email);
   if (!user || !user.email_verified_at) return; // respons tetap generik
+
+  const { rows: latestRows } = await db.query(
+    `SELECT created_at, used_at, locked_until FROM password_reset_otps
+     WHERE user_id = $1 ORDER BY created_at DESC LIMIT 1`,
+    [user.id],
+  );
+  const latest = latestRows[0];
+  if (latest) {
+    if (latest.locked_until && new Date(latest.locked_until) > new Date()) {
+      throw new HttpError(429, 'Terlalu banyak percobaan OTP gagal. Silakan coba lagi setelah masa blokir berakhir.');
+    }
+    const elapsedMs = Date.now() - Date.parse(latest.created_at);
+    const cooldownMs = env.otpResendCooldownSeconds * 1000;
+    if (!latest.used_at && elapsedMs < cooldownMs) {
+      const remainingSec = Math.ceil((cooldownMs - elapsedMs) / 1000);
+      throw new HttpError(429, `Tunggu ${remainingSec} detik sebelum mengirim ulang kode OTP.`);
+    }
+  }
 
   const otp = generateOtp();
   await db.withTransaction(async (client) => {
@@ -170,55 +242,94 @@ const matchOtp = async (client, userId, otp) => {
   const record = await getActiveOtp(client, userId);
   if (!record) return { error: new HttpError(400, INVALID_OTP) };
 
+  if (record.locked_until && new Date(record.locked_until) > new Date()) {
+    return {
+      error: new HttpError(
+        429,
+        'Percobaan OTP diblokir sementara karena terlalu banyak percobaan gagal. Silakan coba lagi nanti.',
+      ),
+    };
+  }
+
   if (record.attempts >= env.otpMaxAttempts) {
     return {
-      error: new HttpError(429, 'Percobaan OTP melebihi batas. Silakan minta kode OTP baru.'),
+      error: new HttpError(
+        429,
+        `Percobaan OTP melebihi batas. Akun OTP diblokir selama ${env.otpLockMinutes} menit.`,
+      ),
     };
   }
 
   if (!safeEqual(hashOtp(otp), record.otp_hash)) {
     const attempts = record.attempts + 1;
+    if (attempts >= env.otpMaxAttempts) {
+      await client.query(
+        `UPDATE password_reset_otps
+         SET attempts = $1, locked_until = NOW() + make_interval(mins => $2)
+         WHERE id = $3`,
+        [attempts, env.otpLockMinutes, record.id],
+      );
+      return {
+        error: new HttpError(
+          429,
+          `Percobaan OTP melebihi batas. Akun OTP diblokir selama ${env.otpLockMinutes} menit.`,
+        ),
+      };
+    }
+
     await client.query('UPDATE password_reset_otps SET attempts = $1 WHERE id = $2', [attempts, record.id]);
     const remaining = Math.max(env.otpMaxAttempts - attempts, 0);
-    return {
-      error:
-        remaining === 0
-          ? new HttpError(429, 'Percobaan OTP melebihi batas. Silakan minta kode OTP baru.')
-          : new HttpError(400, `${INVALID_OTP}. Sisa percobaan: ${remaining}`),
-    };
+    return { error: new HttpError(400, `${INVALID_OTP}. Sisa percobaan: ${remaining}`) };
   }
 
   return { record };
 };
 
-// Verifikasi OTP pengguna dan catat waktu verifikasi tanpa langsung memakainya.
+// Verifikasi OTP pengguna, simpan hash resetToken sementara, lalu kembalikan resetToken mentah.
 // Transaksi harus COMMIT walau OTP salah agar increment attempts tersimpan, error dilempar setelah transaksi.
 const verifyOtp = async ({ email, otp }) => {
   const user = await findUserByEmail(email);
   if (!user) throw new HttpError(400, INVALID_OTP);
 
+  const rawResetToken = generateToken(32);
   const result = await db.withTransaction(async (client) => {
     const { record, error } = await matchOtp(client, user.id, otp);
     if (error) return { error };
-    await client.query('UPDATE password_reset_otps SET verified_at = COALESCE(verified_at, NOW()) WHERE id = $1', [
-      record.id,
-    ]);
-    return {};
+    await client.query(
+      `UPDATE password_reset_otps
+       SET verified_at = COALESCE(verified_at, NOW()), reset_token_hash = $1
+       WHERE id = $2`,
+      [sha256(rawResetToken), record.id],
+    );
+    return { resetToken: rawResetToken };
   });
   if (result.error) throw result.error;
+  return { resetToken: result.resetToken };
 };
 
-// Perbarui password user memakai OTP yang sudah diverifikasi lalu tandai OTP terpakai.
-const resetPassword = async ({ email, otp, newPassword }) => {
+// Perbarui password user memakai OTP atau resetToken yang terverifikasi, lalu cabut seluruh sesi lama.
+const resetPassword = async ({ email, otp, resetToken, newPassword }) => {
   const user = await findUserByEmail(email);
   if (!user) throw new HttpError(400, INVALID_OTP);
 
   const passwordHash = await bcrypt.hash(newPassword, BCRYPT_ROUNDS);
   const result = await db.withTransaction(async (client) => {
-    const { record, error } = await matchOtp(client, user.id, otp);
-    if (error) return { error };
-    if (!record.verified_at) {
-      return { error: new HttpError(400, 'Kode OTP belum diverifikasi. Silakan verifikasi OTP terlebih dahulu.') };
+    if (resetToken) {
+      const record = await getActiveOtp(client, user.id);
+      if (
+        !record ||
+        !record.verified_at ||
+        !record.reset_token_hash ||
+        !safeEqual(sha256(resetToken), record.reset_token_hash)
+      ) {
+        return { error: new HttpError(400, 'Token reset kata sandi tidak valid atau sudah kedaluwarsa.') };
+      }
+    } else {
+      const { record, error } = await matchOtp(client, user.id, otp);
+      if (error) return { error };
+      if (!record.verified_at) {
+        return { error: new HttpError(400, 'Kode OTP belum diverifikasi. Silakan verifikasi OTP terlebih dahulu.') };
+      }
     }
 
     await client.query('UPDATE users SET password_hash = $1, updated_at = NOW() WHERE id = $2', [
@@ -226,6 +337,9 @@ const resetPassword = async ({ email, otp, newPassword }) => {
       user.id,
     ]);
     await client.query('UPDATE password_reset_otps SET used_at = NOW() WHERE user_id = $1 AND used_at IS NULL', [
+      user.id,
+    ]);
+    await client.query('UPDATE user_sessions SET revoked_at = NOW() WHERE user_id = $1 AND revoked_at IS NULL', [
       user.id,
     ]);
     return {};
@@ -238,6 +352,8 @@ module.exports = {
   verifyEmail,
   resendVerification,
   login,
+  logout,
+  getMe,
   forgotPassword,
   verifyOtp,
   resetPassword,

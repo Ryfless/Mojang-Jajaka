@@ -9,7 +9,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react'
-import { resolveDocumentUrl } from '@/services/moka-mock-service'
+import { isBackendMode, resolveDocumentUrl } from '@/services/moka-mock-service'
 import type { MokaDocument } from '@/types/moka'
 import { Alert, AppLink, Button, Modal, Panel, Text } from './ui'
 import PDFPreview from './pdf-preview'
@@ -232,8 +232,8 @@ function FilePreviewContent({
         <div className="min-w-0">
           <Text className="break-all text-sm font-medium">{name}</Text>
           <Text className="mt-1 text-xs text-muted">
-            {document?.filesize ? `${(document.filesize / 1024).toFixed(1)} KB` : ''} · Dokumen
-            simulasi lokal
+            {document?.filesize ? `${(document.filesize / 1024).toFixed(1)} KB` : ''}{' '}
+            {isBackendMode ? '· Dokumen tersimpan' : '· Dokumen simulasi lokal'}
           </Text>
         </div>
       </div>

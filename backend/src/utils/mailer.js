@@ -60,4 +60,25 @@ const sendOtpEmail = async ({ to, name, otp, expiresMinutes }) => {
   });
 };
 
-module.exports = { transporter, sendVerificationEmail, sendOtpEmail };
+// Kirim email notifikasi pengumuman hasil atau informasi seleksi ke peserta terkait (FR-4.6.4).
+const sendAnnouncementEmail = async ({ to, name, title, message, portalUrl }) => {
+  const safeName = escapeHtml(name);
+  const safeTitle = escapeHtml(title);
+  const safeMessage = escapeHtml(message).replace(/\r?\n/g, '<br />');
+  const safeUrl = escapeHtml(portalUrl || env.appBaseUrl);
+
+  await transporter.sendMail({
+    from: env.mailFrom,
+    to,
+    subject: title,
+    text: `Halo ${name},\n\n${message}\n\nLihat detail melalui portal MOKA: ${portalUrl || env.appBaseUrl}\n\nMOKA Kabupaten Bogor`,
+    html: layout(
+      safeTitle,
+      `<p>Halo <b>${safeName}</b>,</p>
+       <p>${safeMessage}</p>
+       <p style="text-align:center;margin:28px 0"><a href="${safeUrl}" style="background:#7a1f1f;color:#fff;padding:12px 24px;border-radius:6px;text-decoration:none">Buka Portal MOKA</a></p>`,
+    ),
+  });
+};
+
+module.exports = { transporter, sendVerificationEmail, sendOtpEmail, sendAnnouncementEmail };

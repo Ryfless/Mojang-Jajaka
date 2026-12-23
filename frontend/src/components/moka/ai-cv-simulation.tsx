@@ -1,4 +1,11 @@
-import { FileText } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { FileText, Loader2, RefreshCw, Sparkles } from 'lucide-react'
+import {
+  apiFetchAtsSummary,
+  apiRegenerateAtsSummary,
+  type AtsSummaryResponse,
+} from '@/services/moka-api-client'
+import { isBackendMode } from '@/services/moka-mock-service'
 import { Alert, Button, Panel, Text } from './ui'
 
 const criteria = [
@@ -10,13 +17,157 @@ const criteria = [
 ]
 const weightedScore = criteria.reduce((sum, item) => sum + (item.score * item.weight) / 100, 0)
 
-export default function AICVSimulation({
+function LiveAtsPanel({
+  applicationId,
   hasCV,
   onViewCV,
 }: {
+  applicationId: string
   hasCV: boolean
   onViewCV: () => void
 }) {
+  const [summary, setSummary] = useState<AtsSummaryResponse | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [regenerating, setRegenerating] = useState(false)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let active = true
+    setLoading(true)
+    setError('')
+    setSummary(null)
+
+    apiFetchAtsSummary(applicationId)
+      .then((res) => {
+        if (active) setSummary(res)
+      })
+      .catch((e) => {
+        if (active) setError((e as Error).message || 'Gagal memuat ringkasan AI CV Assist.')
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+
+    return () => {
+      active = false
+    }
+  }, [applicationId])
+
+  const regenerate = async () => {
+    setRegenerating(true)
+    setError('')
+    try {
+      const res = await apiRegenerateAtsSummary(applicationId)
+      setSummary(res)
+    } catch (e) {
+      setError((e as Error).message || 'Gagal memperbarui ringkasan AI.')
+    } finally {
+      setRegenerating(false)
+    }
+  }
+
+  const isGemini = summary ? !summary.isSimulation : false
+
+  return (
+    <Panel>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          {isGemini ? (
+            <Sparkles size={21} className="text-brand" />
+          ) : (
+            <FileText size={21} className="text-brand" />
+          )}
+          <Text as="h2" className="font-serif text-xl">
+            Ringkasan Personal (AI CV Assist)
+          </Text>
+        </div>
+        {summary && (
+          <span
+            className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${
+              isGemini
+                ? 'border-brand/30 bg-brand/5 text-brand'
+                : 'border-line bg-canvas text-muted'
+            }`}
+          >
+            {isGemini ? 'Gemini AI' : 'Fallback Biodata'}
+          </span>
+        )}
+      </div>
+
+      <Alert className="mb-5 !text-xs">
+        {summary?.disclaimer || 'Alat Bantu Peninjauan — Bukan Keputusan Resmi'}. Ringkasan bersifat
+        read-only serta tidak memuat skor, ranking, atau rekomendasi kelulusan otomatis.
+      </Alert>
+
+      {error && (
+        <Alert tone="error" className="mb-4 !text-xs">
+          {error}
+        </Alert>
+      )}
+
+      {loading ? (
+        <div className="flex items-center gap-2.5 py-8 text-sm text-muted">
+          <Loader2 size={18} className="animate-spin text-brand" />
+          <span>Menyusun ringkasan CV peserta…</span>
+        </div>
+      ) : summary ? (
+        <div className="space-y-5">
+          <Text className="text-sm leading-8 text-ink">{summary.summaryText}</Text>
+
+          {summary.highlights.length > 0 && (
+            <div className="rounded-xl border border-line bg-canvas/55 p-4">
+              <Text className="mb-2.5 text-xs font-semibold text-ink">Poin Penting Peserta</Text>
+              <ul className="list-disc space-y-1.5 pl-5 text-xs leading-6 text-muted">
+                {summary.highlights.map((item, idx) => (
+                  <li key={idx}>{item}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {summary.sourceMetadata && (
+            <Text className="text-[11px] text-muted">
+              Sumber: {isGemini ? `Gemini (${summary.sourceMetadata.model || 'AI'})` : 'Ringkasan biodata'}
+              {summary.sourceMetadata.cvAttached
+                ? ` · CV terlampir (${summary.sourceMetadata.cvFilename || 'PDF'})`
+                : ''}
+              {' · '}Diperbarui {new Date(summary.generatedAt).toLocaleString('id-ID')}
+            </Text>
+          )}
+        </div>
+      ) : null}
+
+      <div className="mt-6 flex flex-wrap gap-3">
+        <Button variant="secondary" disabled={!hasCV} onClick={onViewCV}>
+          Tinjau CV asli
+        </Button>
+        <Button
+          variant="secondary"
+          busy={regenerating}
+          disabled={loading || regenerating}
+          onClick={() => void regenerate()}
+        >
+          <RefreshCw size={14} className={regenerating ? 'animate-spin' : ''} />
+          Perbarui ringkasan AI
+        </Button>
+      </div>
+    </Panel>
+  )
+}
+
+export default function AICVSimulation({
+  applicationId,
+  hasCV,
+  onViewCV,
+}: {
+  applicationId?: string
+  hasCV: boolean
+  onViewCV: () => void
+}) {
+  if (isBackendMode && applicationId) {
+    return <LiveAtsPanel applicationId={applicationId} hasCV={hasCV} onViewCV={onViewCV} />
+  }
+
   return (
     <>
       <Panel>

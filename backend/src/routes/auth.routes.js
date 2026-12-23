@@ -1,8 +1,9 @@
-// Definisi 7 rute /api/auth/*, pemasangan rate limiter, dan anotasi Swagger.
-// Memakai: src/controllers/auth.controller.js, src/middlewares/rateLimiters.js; dimount di: src/app.js, dibaca: src/config/swagger.js.
+// Definisi 10 rute /api/auth/*, pemasangan rate limiter & auth/RBAC middleware, serta anotasi Swagger.
+// Memakai: src/controllers/auth.controller.js, src/middlewares/{rateLimiters,auth.middleware}.js; dimount di: src/app.js, dibaca: src/config/swagger.js.
 const { Router } = require('express');
 const c = require('../controllers/auth.controller');
 const rl = require('../middlewares/rateLimiters');
+const { authenticate, requireCommittee } = require('../middlewares/auth.middleware');
 
 const router = Router();
 
@@ -134,7 +135,7 @@ router.post('/login', rl.loginLimiter, c.login);
  *             schema: { $ref: '#/components/schemas/MessageResponse' }
  *       400: { $ref: '#/components/responses/BadRequest' }
  *       403: { description: Verifikasi reCAPTCHA gagal }
- *       429: { $ref: '#/components/responses/TooManyRequests' }
+ *       429: { description: Terlalu banyak permintaan / cooldown resend 60 detik / OTP sedang diblokir }
  */
 // Kirim OTP reset password ke email dengan pembatasan frekuensi kirim email.
 router.post('/forgot-password', rl.emailLimiter, c.forgotPassword);
@@ -144,7 +145,7 @@ router.post('/forgot-password', rl.emailLimiter, c.forgotPassword);
  * /api/auth/verify-otp:
  *   post:
  *     tags: [Auth / User Management]
- *     summary: Verifikasi kode OTP reset kata sandi (maks. 5 percobaan)
+ *     summary: Verifikasi kode OTP reset kata sandi (maks. 5 percobaan, blokir 15 menit)
  *     requestBody:
  *       required: true
  *       content:
@@ -152,12 +153,12 @@ router.post('/forgot-password', rl.emailLimiter, c.forgotPassword);
  *           schema: { $ref: '#/components/schemas/VerifyOtpRequest' }
  *     responses:
  *       200:
- *         description: OTP valid
+ *         description: OTP valid, mengembalikan resetToken sementara
  *         content:
  *           application/json:
- *             schema: { $ref: '#/components/schemas/MessageResponse' }
+ *             schema: { $ref: '#/components/schemas/VerifyOtpResponse' }
  *       400: { description: OTP salah / kedaluwarsa }
- *       429: { description: Percobaan OTP melebihi batas }
+ *       429: { description: Percobaan OTP melebihi batas (diblokir sementara) }
  */
 // Validasi kode OTP 6 digit dengan pembatasan percobaan OTP.
 router.post('/verify-otp', rl.otpLimiter, c.verifyOtp);
@@ -167,7 +168,7 @@ router.post('/verify-otp', rl.otpLimiter, c.verifyOtp);
  * /api/auth/reset-password:
  *   post:
  *     tags: [Auth / User Management]
- *     summary: Atur kata sandi baru menggunakan OTP yang sudah diverifikasi
+ *     summary: Atur kata sandi baru menggunakan OTP atau resetToken yang sudah diverifikasi
  *     requestBody:
  *       required: true
  *       content:
@@ -175,14 +176,69 @@ router.post('/verify-otp', rl.otpLimiter, c.verifyOtp);
  *           schema: { $ref: '#/components/schemas/ResetPasswordRequest' }
  *     responses:
  *       200:
- *         description: Kata sandi berhasil diperbarui
+ *         description: Kata sandi berhasil diperbarui dan seluruh sesi lama dicabut
  *         content:
  *           application/json:
  *             schema: { $ref: '#/components/schemas/MessageResponse' }
- *       400: { description: Validasi gagal / OTP tidak valid, belum diverifikasi, atau sudah dipakai }
+ *       400: { description: Validasi gagal / OTP atau resetToken tidak valid, belum diverifikasi, atau sudah dipakai }
  *       429: { description: Percobaan OTP melebihi batas }
  */
-// Perbarui kata sandi dengan OTP terverifikasi dan pembatasan percobaan OTP.
+// Perbarui kata sandi dengan OTP/resetToken terverifikasi dan pembatasan percobaan OTP.
 router.post('/reset-password', rl.otpLimiter, c.resetPassword);
+
+/**
+ * @openapi
+ * /api/auth/me:
+ *   get:
+ *     tags: [Auth / User Management]
+ *     summary: Ambil profil pengguna dari sesi JWT aktif
+ *     security: [{ bearerAuth: [] }]
+ *     responses:
+ *       200:
+ *         description: Profil pengguna aktif
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/MeResponse' }
+ *       401: { $ref: '#/components/responses/Unauthorized' }
+ */
+// Ambil profil pengguna yang sedang terautentikasi.
+router.get('/me', authenticate, c.me);
+
+/**
+ * @openapi
+ * /api/auth/logout:
+ *   post:
+ *     tags: [Auth / User Management]
+ *     summary: Logout dan cabut sesi JWT aktif di server
+ *     security: [{ bearerAuth: [] }]
+ *     responses:
+ *       200:
+ *         description: Logout berhasil
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/MessageResponse' }
+ *       401: { $ref: '#/components/responses/Unauthorized' }
+ */
+// Cabut sesi aktif pengguna saat logout.
+router.post('/logout', authenticate, c.logout);
+
+/**
+ * @openapi
+ * /api/auth/committee-check:
+ *   get:
+ *     tags: [Auth / User Management]
+ *     summary: Uji otorisasi RBAC khusus peran panitia (committee)
+ *     security: [{ bearerAuth: [] }]
+ *     responses:
+ *       200:
+ *         description: Akses CMS Panitia diizinkan
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/MeResponse' }
+ *       401: { $ref: '#/components/responses/Unauthorized' }
+ *       403: { $ref: '#/components/responses/Forbidden' }
+ */
+// Verifikasi akses khusus peran committee (uji RBAC).
+router.get('/committee-check', authenticate, requireCommittee, c.committeeCheck);
 
 module.exports = router;

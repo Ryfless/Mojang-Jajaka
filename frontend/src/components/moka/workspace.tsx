@@ -21,8 +21,10 @@ import {
 import { PARTICIPANT_SCENARIOS } from '@/data/dummy-moka'
 import { documentTypes, emptyProfile, requiredDocumentCount, type Profile } from '@/lib/moka'
 import { applyThemeToDocument } from '@/lib/theme'
+import { ApiError } from '@/services/moka-api-client'
 import {
   getParticipantUsers,
+  isBackendMode,
   mokaApi,
   resetMockData,
   setActiveParticipant,
@@ -88,12 +90,17 @@ function WorkspaceContent({ committee = false }: { committee?: boolean }) {
         }
       })
       .catch((e) => {
-        if (active) setError((e as Error).message)
+        if (!active) return
+        if (isBackendMode && e instanceof ApiError && (e.status === 401 || e.status === 403)) {
+          navigateRouter('/', { replace: true })
+          return
+        }
+        setError((e as Error).message)
       })
     return () => {
       active = false
     }
-  }, [committee, role])
+  }, [committee, navigateRouter, role])
 
   useEffect(() => {
     if (!toast) return
@@ -537,6 +544,7 @@ function WorkspaceContent({ committee = false }: { committee?: boolean }) {
           ))}
         </nav>
         <div className="mt-auto shrink-0 px-5 pb-6 pt-4">
+          {!isBackendMode && (
           <div className="mb-4 rounded-xl border border-champagne/15 bg-umber/55 p-3">
             <Text className="mb-2 text-[9px] font-semibold uppercase tracking-[0.15em] text-gold-light">
               Mode Simulasi Frontend
@@ -590,6 +598,7 @@ function WorkspaceContent({ committee = false }: { committee?: boolean }) {
               Reset data dummy
             </Button>
           </div>
+          )}
           <Button
             variant="ghost"
             className="mb-4 w-full !min-h-10 !justify-between !rounded-lg !border !border-champagne/12 !px-3.5 !py-2.5 !text-[11px] !font-medium !text-gold-light hover:!border-champagne/25 hover:!bg-champagne/5"
