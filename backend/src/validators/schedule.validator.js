@@ -1,12 +1,37 @@
-// Validasi input pengaturan jadwal/batas waktu WIB, jadwal interview, timeline, dan pengumuman email.
-// Memakai: src/utils/httpError.js; dipakai oleh: src/controllers/schedule.controller.js.
+// Validasi input pengaturan jadwal/batas waktu WIB, jadwal wawancara, tahapan kegiatan, dan pengumuman email.
+// Memakai: src/utils/httpError.js, src/utils/inputGuard.js; dipakai oleh: src/controllers/schedule.controller.js.
 const HttpError = require('../utils/httpError');
+const {
+  LIMITS,
+  INTEGER_STRING_REGEX,
+  detectUnsafeText,
+  validateSafeUrl,
+} = require('../utils/inputGuard');
 
 const VALID_INTERVIEW_STATUSES = ['draft', 'published', 'cancelled'];
 const VALID_TARGET_STATUSES = ['decided', 'accepted', 'rejected', 'all_submitted'];
 
 // Rapikan input string opsional.
 const str = (v) => (typeof v === 'string' ? v.trim() : '');
+
+// Validasi teks dengan batas panjang dan deteksi payload berbahaya.
+const checkSafeTextField = (rawValue, fieldName, label, maxLen, errors, { required = false, multiline = false } = {}) => {
+  const val = str(rawValue);
+  if (!val) {
+    if (required) errors[fieldName] = `${label} wajib diisi`;
+    return null;
+  }
+  if (val.length > maxLen) {
+    errors[fieldName] = `${label} maksimal ${maxLen} karakter`;
+    return null;
+  }
+  const unsafe = detectUnsafeText(val, { multiline });
+  if (unsafe) {
+    errors[fieldName] = `${label} ${unsafe}`;
+    return null;
+  }
+  return val;
+};
 
 // Validasi string tanggal-waktu ISO (dengan offset/Z) lalu konversi ke UTC ISO string.
 const parseIsoDatetime = (value, fieldName, errors, { required = false } = {}) => {
@@ -22,15 +47,14 @@ const parseIsoDatetime = (value, fieldName, errors, { required = false } = {}) =
   return new Date(raw).toISOString();
 };
 
-// Validasi URL opsional agar hanya mengizinkan protokol http:// atau https://.
-const validateHttpUrl = (value, fieldName, errors) => {
-  if (value === undefined || value === null || (typeof value === 'string' && !value.trim())) return null;
-  const raw = str(value);
-  if (raw.length > 2000 || !/^https?:\/\/\S+$/i.test(raw)) {
-    errors[fieldName] = 'Gunakan tautan yang diawali http:// atau https://';
+// Validasi URL opsional agar hanya mengizinkan http/https aman dan sesuai batas panjang.
+const checkUrlField = (value, fieldName, errors) => {
+  const result = validateSafeUrl(value, LIMITS.URL_MAX);
+  if (!result.ok) {
+    errors[fieldName] = result.error;
     return null;
   }
-  return raw;
+  return result.value;
 };
 
 // Validasi pengaturan batas akhir pendaftaran, waktu rilis hasil (WIB), tautan WA, dan info panitia.
@@ -45,22 +69,35 @@ const validateScheduleSettingsBody = (body = {}) => {
     result.selectionReleaseAt = parseIsoDatetime(body.selectionReleaseAt, 'selectionReleaseAt', errors);
   }
   if (Object.prototype.hasOwnProperty.call(body, 'whatsappGroupUrl')) {
-    result.whatsappGroupUrl = validateHttpUrl(body.whatsappGroupUrl, 'whatsappGroupUrl', errors);
+    result.whatsappGroupUrl = checkUrlField(body.whatsappGroupUrl, 'whatsappGroupUrl', errors);
   }
   if (Object.prototype.hasOwnProperty.call(body, 'interviewRequirementsNote')) {
-    const val = str(body.interviewRequirementsNote);
-    if (val.length > 4000) errors.interviewRequirementsNote = 'Ketentuan kehadiran maksimal 4000 karakter';
-    else result.interviewRequirementsNote = val || null;
+    result.interviewRequirementsNote = checkSafeTextField(
+      body.interviewRequirementsNote,
+      'interviewRequirementsNote',
+      'Ketentuan kehadiran',
+      LIMITS.INTERVIEW_REQ_MAX,
+      errors,
+      { multiline: true },
+    );
   }
   if (Object.prototype.hasOwnProperty.call(body, 'contactPersonName')) {
-    const val = str(body.contactPersonName);
-    if (val.length > 150) errors.contactPersonName = 'Nama contact person maksimal 150 karakter';
-    else result.contactPersonName = val || null;
+    result.contactPersonName = checkSafeTextField(
+      body.contactPersonName,
+      'contactPersonName',
+      'Nama narahubung',
+      LIMITS.CP_NAME_MAX,
+      errors,
+    );
   }
   if (Object.prototype.hasOwnProperty.call(body, 'contactPersonInfo')) {
-    const val = str(body.contactPersonInfo);
-    if (val.length > 1000) errors.contactPersonInfo = 'Info contact person maksimal 1000 karakter';
-    else result.contactPersonInfo = val || null;
+    result.contactPersonInfo = checkSafeTextField(
+      body.contactPersonInfo,
+      'contactPersonInfo',
+      'Info narahubung',
+      LIMITS.CP_INFO_MAX,
+      errors,
+    );
   }
 
   if (Object.keys(errors).length) {
@@ -72,22 +109,40 @@ const validateScheduleSettingsBody = (body = {}) => {
   return result;
 };
 
-// Validasi data buat/ubah jadwal interview umum (mendukung enum status maupun flag cancelled/published).
+// Validasi data buat/ubah jadwal wawancara umum (mendukung enum status maupun flag cancelled/published).
 const validateInterviewBody = (body = {}) => {
   const errors = {};
   const date = parseIsoDatetime(body.date, 'date', errors, { required: true });
-  const location = str(body.location);
-  if (!location) errors.location = 'Lokasi interview wajib diisi';
-  else if (location.length > 500) errors.location = 'Lokasi maksimal 500 karakter';
-
-  const sessionLabel = str(body.sessionLabel).slice(0, 150) || null;
-  const link = validateHttpUrl(body.link, 'link', errors);
-  const note = str(body.note).slice(0, 4000) || null;
-  const attendanceRules = str(body.attendanceRules).slice(0, 4000) || null;
+  const location = checkSafeTextField(
+    body.location,
+    'location',
+    'Lokasi wawancara',
+    LIMITS.LOCATION_MAX,
+    errors,
+    { required: true },
+  );
+  const sessionLabel = checkSafeTextField(
+    body.sessionLabel,
+    'sessionLabel',
+    'Label sesi',
+    LIMITS.SESSION_LABEL_MAX,
+    errors,
+  );
+  const link = checkUrlField(body.link, 'link', errors);
+  const note = checkSafeTextField(body.note, 'note', 'Catatan wawancara', LIMITS.NOTE_MAX, errors, {
+    multiline: true,
+  });
+  const attendanceRules = checkSafeTextField(
+    body.attendanceRules,
+    'attendanceRules',
+    'Ketentuan kehadiran',
+    LIMITS.INTERVIEW_REQ_MAX,
+    errors,
+    { multiline: true },
+  );
 
   let status;
   if (body.cancelled === true) {
-    // Prioritaskan flag pembatalan agar payload lama yang masih memuat status 'published' tetap dibatalkan.
     status = 'cancelled';
   } else if (body.status !== undefined && body.status !== null && String(body.status).trim()) {
     const s = str(body.status);
@@ -101,33 +156,56 @@ const validateInterviewBody = (body = {}) => {
   }
 
   if (Object.keys(errors).length) {
-    throw new HttpError(400, 'Validasi jadwal interview gagal', errors);
+    throw new HttpError(400, 'Validasi jadwal wawancara gagal', errors);
   }
   return { date, location, sessionLabel, link, note, attendanceRules, status };
 };
 
-// Validasi data item timeline pendaftaran dinamis (urut tampil, rentang tanggal, status publikasi).
+// Validasi data item tahapan kegiatan pendaftaran dinamis (urut tampil 1–50, rentang tanggal, status publikasi).
 const validateTimelineBody = (body = {}) => {
   const errors = {};
-  const title = str(body.title);
-  if (!title) errors.title = 'Judul timeline wajib diisi';
-  else if (title.length > 200) errors.title = 'Judul maksimal 200 karakter';
-
-  const description = str(body.description).slice(0, 2000) || null;
+  const title = checkSafeTextField(
+    body.title,
+    'title',
+    'Judul tahapan kegiatan',
+    LIMITS.TIMELINE_TITLE_MAX,
+    errors,
+    { required: true },
+  );
+  const description = checkSafeTextField(
+    body.description,
+    'description',
+    'Deskripsi tahapan kegiatan',
+    LIMITS.TIMELINE_DESC_MAX,
+    errors,
+    { multiline: true },
+  );
   const startDate = parseIsoDatetime(body.startDate, 'startDate', errors);
   const endDate = parseIsoDatetime(body.endDate, 'endDate', errors);
   if (startDate && endDate && Date.parse(endDate) < Date.parse(startDate)) {
     errors.endDate = 'Tanggal selesai tidak boleh lebih awal dari tanggal mulai';
   }
 
-  const sortOrder = body.sortOrder !== undefined ? Number.parseInt(body.sortOrder, 10) : 0;
-  if (!Number.isInteger(sortOrder) || sortOrder < 0) {
-    errors.sortOrder = 'Urutan tampil harus bilangan bulat >= 0';
+  let sortOrder = LIMITS.SORT_ORDER_MIN;
+  if (body.sortOrder !== undefined && body.sortOrder !== null && String(body.sortOrder).trim() !== '') {
+    const rawSort = String(body.sortOrder).trim();
+    const parsedSort = Number(rawSort);
+    if (
+      !INTEGER_STRING_REGEX.test(rawSort) ||
+      !Number.isInteger(parsedSort) ||
+      parsedSort < LIMITS.SORT_ORDER_MIN ||
+      parsedSort > LIMITS.SORT_ORDER_MAX
+    ) {
+      errors.sortOrder = `Urutan tampil harus bilangan bulat ${LIMITS.SORT_ORDER_MIN}–${LIMITS.SORT_ORDER_MAX}`;
+    } else {
+      sortOrder = parsedSort;
+    }
   }
+
   const isPublished = body.isPublished === undefined ? true : body.isPublished === true;
 
   if (Object.keys(errors).length) {
-    throw new HttpError(400, 'Validasi item timeline gagal', errors);
+    throw new HttpError(400, 'Validasi tahapan kegiatan gagal', errors);
   }
   return { title, description, startDate, endDate, sortOrder, isPublished };
 };
@@ -135,12 +213,25 @@ const validateTimelineBody = (body = {}) => {
 // Validasi payload publikasi pengumuman dan pengiriman notifikasi email ke peserta terkait.
 const validatePublishAnnouncementBody = (body = {}) => {
   const errors = {};
-  const title = str(body.title) || 'Pengumuman Hasil Seleksi Administrasi MOKA';
-  if (title.length > 200) errors.title = 'Judul pengumuman maksimal 200 karakter';
-
-  const message = str(body.message);
-  if (!message) errors.message = 'Isi pesan pengumuman wajib diisi';
-  else if (message.length > 4000) errors.message = 'Pesan maksimal 4000 karakter';
+  const rawTitle = body.title === undefined || body.title === null || !str(body.title)
+    ? 'Pengumuman Hasil Seleksi Administrasi MOKA'
+    : body.title;
+  const title = checkSafeTextField(
+    rawTitle,
+    'title',
+    'Judul pengumuman',
+    LIMITS.EMAIL_SUBJECT_MAX,
+    errors,
+    { required: true, multiline: false },
+  );
+  const message = checkSafeTextField(
+    body.message,
+    'message',
+    'Isi pesan pengumuman',
+    LIMITS.EMAIL_BODY_MAX,
+    errors,
+    { required: true, multiline: true },
+  );
 
   const targetStatus = str(body.targetStatus) || 'decided';
   if (!VALID_TARGET_STATUSES.includes(targetStatus)) {

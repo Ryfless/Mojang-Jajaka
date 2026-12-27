@@ -1,14 +1,18 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { ArrowUp, ChevronDown, Loader2, MessageCircle, X } from 'lucide-react'
-import { apiAskAssistant, apiFetchPublicFaq } from '@/services/moka-api-client'
-import { isBackendMode } from '@/services/moka-mock-service'
+import { FIELD_LIMITS, sanitizeSafeTextInput } from '@/lib/input-guards'
+import {
+  apiAskAssistant,
+  apiFetchPublicFaq,
+  isModuleLive,
+} from '@/services/moka-api-client'
 import { Button, Input, Text } from './ui'
 
 const suggestions = [
   'Dokumen apa yang perlu disiapkan?',
   'Di mana mengunduh template CV & berkas?',
   'Bisakah berkas diubah setelah dikirim?',
-  'Di mana melihat jadwal interview?',
+  'Di mana melihat jadwal wawancara?',
 ]
 const welcome =
   'Sampurasun! Saya MOKA Assistant. Ada yang bisa saya bantu seputar pendaftaran Mojang Jajaka Kabupaten Bogor?'
@@ -16,66 +20,90 @@ const welcome =
 function answer(question: string) {
   const q = question.toLowerCase()
   if (/cv/.test(q) && /template|unduh|install/.test(q))
-    return 'Anda dapat mengunduh Template CV pada langkah 02 Upload Dokumen (baik di bagian Template maupun langsung di dalam kartu Curriculum Vitae), mengisinya dengan riwayat Anda, lalu mengunggah kembali file CV sebelum mengirim pendaftaran.'
+    return 'Anda dapat mengunduh Template CV pada langkah 02 Unggah Dokumen (baik di bagian Template maupun langsung di dalam kartu Curriculum Vitae), mengisinya dengan riwayat Anda, lalu mengunggah kembali file CV sebelum mengirim pendaftaran.'
   if (/template|surat izin|unduh/.test(q))
-    return 'Surat Izin Orang Tua dan Formulir Pendaftaran hanya perlu diunduh untuk referensi, sedangkan Template CV diunduh terlebih dahulu lalu diunggah kembali setelah diisi. Tautan contoh PDF dummy tersedia di langkah Upload Dokumen dan halaman Dokumen & Template.'
+    return 'Surat Izin Orang Tua dan Formulir Pendaftaran hanya perlu diunduh untuk referensi, sedangkan Template CV diunduh terlebih dahulu lalu diunggah kembali setelah diisi. Tautan contoh PDF dummy tersedia di langkah Unggah Dokumen dan halaman Dokumen & Template.'
   if (/dokumen|berkas|unggah|upload|ubah|revisi/.test(q))
     return 'Unggah lima dokumen wajib: pas foto 4×6 berlatar putih, foto full body 4R, foto close-up 4R, bukti domisili KTP/KK/surat domisili, serta CV (unduh template CV terlebih dahulu bila belum punya). Pastikan seluruh data dan berkas sudah final karena setelah pendaftaran dikirim, peserta hanya dapat meninjau dokumen tanpa mengubahnya.'
   if (/status|verifikasi|lolos/.test(q))
     return 'Status pendaftaran (Menunggu verifikasi, Lolos administrasi, atau Tidak lolos) dapat dipantau melalui menu Status & Verifikasi dan Dashboard Peserta. Keputusan administrasi ditetapkan sepenuhnya oleh panitia.'
   if (/interview|wawancara|jadwal|batas|deadline|daftar/.test(q))
-    return 'Jadwal interview terlihat oleh peserta berstatus Lolos administrasi setelah waktu pembukaan hasil seleksi tiba dan jadwal dipublikasikan oleh panitia. Perhatikan juga batas akhir pendaftaran pada halaman daftar maupun wizard peserta karena setelah melewati batas tersebut, pendaftaran baru dan pengiriman formulir otomatis terkunci.'
+    return 'Jadwal wawancara terlihat oleh peserta berstatus Lolos administrasi setelah waktu pembukaan hasil seleksi tiba dan jadwal dipublikasikan oleh panitia. Perhatikan juga batas akhir pendaftaran pada halaman daftar maupun alur pendaftaran peserta karena setelah melewati batas tersebut, pendaftaran baru dan pengiriman formulir otomatis terkunci.'
   if (/usia|tinggi|berat|syarat|kategori/.test(q))
     return 'Peserta berusia 17–24 tahun, berdomisili di Kabupaten Bogor, dan belum menikah. Tinggi minimum Mojang 165 cm dan Jajaka 170 cm dengan berat badan proporsional. Isi data tinggi & berat badan pada langkah Formulir & Persyaratan.'
   if (/akun|masuk|daftar|password|sandi/.test(q))
     return 'Gunakan halaman masuk atau pilih akses cepat Peserta / Panitia pada portal demo. Pada mode prototipe frontend ini verifikasi login dilewati dan seluruh data berjalan secara lokal di browser.'
-  return 'Informasi tersebut belum tersedia dalam ketentuan yang saya miliki. Silakan konfirmasikan kepada panitia. Saya dapat membantu tentang persyaratan, berat/tinggi badan, template CV, unggahan dokumen, dan jadwal interview.'
+  return 'Informasi tersebut belum tersedia dalam ketentuan yang saya miliki. Silakan konfirmasikan kepada panitia. Saya dapat membantu tentang persyaratan, berat/tinggi badan, template CV, unggahan dokumen, dan jadwal wawancara.'
 }
 
 export default function Assistant() {
+  const aiLive = isModuleLive('ai')
   const [open, setOpen] = useState(false)
   const [messages, setMessages] = useState<{ role: string; content: string }[]>([
     { role: 'assistant', content: welcome },
   ])
+  const [suggestionItems, setSuggestionItems] = useState<string[]>(suggestions)
   const [query, setQuery] = useState('')
   const [sending, setSending] = useState(false)
-  const [faqSuggestions, setFaqSuggestions] = useState<string[]>(suggestions)
+  const sendingRef = useRef(false)
+  const faqLoadedRef = useRef(false)
   const bottom = useRef<HTMLDivElement>(null)
+
   useEffect(() => {
     bottom.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
   }, [messages, sending])
+
   useEffect(() => {
-    if (!isBackendMode) return
+    if (!open || !aiLive || faqLoadedRef.current) return
+    faqLoadedRef.current = true
     let active = true
     apiFetchPublicFaq()
       .then((res) => {
-        if (active && res.suggestions?.length) setFaqSuggestions(res.suggestions)
+        if (active && Array.isArray(res.suggestions) && res.suggestions.length > 0) {
+          setSuggestionItems(res.suggestions)
+        }
       })
-      .catch(() => {})
+      .catch(() => {
+        // Pertahankan saran bawaan bila FAQ publik gagal dimuat.
+      })
     return () => {
       active = false
     }
-  }, [])
+  }, [open, aiLive])
+
   const send = async (value: string) => {
     const trimmed = value.trim()
-    if (!trimmed || sending) return
-    setQuery('')
-    if (!isBackendMode) {
+    if (!trimmed || sendingRef.current) return
+
+    if (!aiLive) {
       setMessages((previous) => [
         ...previous,
         { role: 'user', content: trimmed },
         { role: 'assistant', content: answer(trimmed) },
       ])
+      setQuery('')
       return
     }
-    setMessages((previous) => [...previous, { role: 'user', content: trimmed }])
+
+    sendingRef.current = true
     setSending(true)
+    setQuery('')
+    setMessages((previous) => [...previous, { role: 'user', content: trimmed }])
     try {
       const res = await apiAskAssistant(trimmed)
       setMessages((previous) => [...previous, { role: 'assistant', content: res.answer }])
-    } catch {
-      setMessages((previous) => [...previous, { role: 'assistant', content: answer(trimmed) }])
+    } catch (e) {
+      setMessages((previous) => [
+        ...previous,
+        {
+          role: 'assistant',
+          content:
+            (e as Error).message ||
+            'Maaf, MOKA Assistant belum dapat merespons saat ini. Silakan coba kembali.',
+        },
+      ])
     } finally {
+      sendingRef.current = false
       setSending(false)
     }
   }
@@ -121,22 +149,21 @@ export default function Assistant() {
             {sending && (
               <div
                 role="status"
-                aria-live="polite"
-                className="flex max-w-[94%] items-center gap-2 rounded-xl rounded-tl-sm bg-canvas p-3.5 text-xs leading-6 text-muted"
+                className="inline-flex max-w-[94%] items-center gap-2 rounded-xl rounded-tl-sm bg-canvas px-3.5 py-3 text-xs text-muted"
               >
-                <Loader2 size={14} className="shrink-0 animate-spin text-brand" />
-                <span>MOKA Assistant sedang menyiapkan jawaban…</span>
+                <Loader2 size={14} className="animate-spin text-brand" />
+                <span>Menyiapkan jawaban…</span>
               </div>
             )}
             {messages.length === 1 && !sending && (
               <div className="space-y-2 pt-1">
-                {faqSuggestions.map((suggestion) => (
+                {suggestionItems.map((suggestion) => (
                   <Button
                     key={suggestion}
                     variant="secondary"
                     disabled={sending}
                     className="!min-h-9 w-full !justify-start !px-3 !py-2 !text-left !text-xs !font-normal"
-                    onClick={() => send(suggestion)}
+                    onClick={() => void send(suggestion)}
                   >
                     {suggestion}
                     <MessageCircle size={13} className="ml-auto shrink-0 text-muted" />
@@ -151,15 +178,17 @@ export default function Assistant() {
               className="relative"
               onSubmit={(e: FormEvent) => {
                 e.preventDefault()
-                send(query)
+                void send(query)
               }}
             >
               <Input
                 aria-label="Tulis pertanyaan"
                 placeholder="Tanyakan tentang pendaftaran…"
                 value={query}
-                maxLength={1000}
-                onChange={(e) => setQuery(e.target.value)}
+                maxLength={FIELD_LIMITS.CHAT_MAX}
+                onChange={(e) =>
+                  setQuery(sanitizeSafeTextInput(e.target.value, FIELD_LIMITS.CHAT_MAX))
+                }
                 className="!min-h-11 !pr-12 !text-xs"
               />
               <Button
@@ -172,7 +201,9 @@ export default function Assistant() {
               </Button>
             </form>
             <Text className="mt-2.5 text-center text-[9px] leading-relaxed text-muted">
-              Berdasarkan brief. Informasi resmi tetap mengikuti panitia.
+              {aiLive
+                ? 'Berdasarkan panduan resmi pendaftaran MOKA Kabupaten Bogor.'
+                : 'Berdasarkan brief. Informasi resmi tetap mengikuti panitia.'}
             </Text>
           </div>
         </section>

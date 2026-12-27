@@ -1,9 +1,12 @@
 // Validasi dan normalisasi seluruh input request autentikasi.
-// Memakai: src/utils/httpError.js; dipakai oleh: src/controllers/auth.controller.js.
+// Memakai: src/utils/httpError.js, src/utils/inputGuard.js; dipakai oleh: src/controllers/auth.controller.js.
 const HttpError = require('../utils/httpError');
-
-const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
-const PASSWORD_MIN = 8;
+const {
+  LIMITS,
+  EMAIL_REGEX,
+  PASSWORD_CHARS_REGEX,
+  PERSON_NAME_REGEX,
+} = require('../utils/inputGuard');
 
 // Pastikan nilai bertipe string agar aman diproses lebih lanjut.
 const str = (v) => (typeof v === 'string' ? v : '');
@@ -15,21 +18,29 @@ const throwIfErrors = (errors) => {
   if (Object.keys(errors).length) throw new HttpError(400, 'Validasi gagal', errors);
 };
 
-// Validasi keberadaan, panjang maksimal, dan format dasar alamat email.
+// Validasi keberadaan, panjang maksimal 50 karakter, dan format ketat alamat email.
 const checkEmail = (email, errors) => {
   if (!email) errors.email = 'Email wajib diisi';
-  else if (email.length > 254 || !EMAIL_REGEX.test(email)) errors.email = 'Format email tidak valid';
+  else if (email.length > LIMITS.EMAIL_MAX) errors.email = `Email maksimal ${LIMITS.EMAIL_MAX} karakter`;
+  else if (!EMAIL_REGEX.test(email)) errors.email = 'Format email tidak valid';
 };
 
-/** Minimal 8 karakter, mengandung huruf besar, huruf kecil, dan angka. */
+/** 8–50 karakter, huruf besar, huruf kecil, angka, serta hanya simbol aman tanpa spasi. */
 const checkPassword = (field, password, confirm, errors) => {
   if (!password) errors[field] = 'Kata sandi wajib diisi';
-  else if (password.length < PASSWORD_MIN) errors[field] = `Kata sandi minimal ${PASSWORD_MIN} karakter`;
-  else if (password.length > 72) errors[field] = 'Kata sandi maksimal 72 karakter';
+  else if (password.length < LIMITS.PASSWORD_MIN)
+    errors[field] = `Kata sandi minimal ${LIMITS.PASSWORD_MIN} karakter`;
+  else if (password.length > LIMITS.PASSWORD_MAX)
+    errors[field] = `Kata sandi maksimal ${LIMITS.PASSWORD_MAX} karakter`;
+  else if (!PASSWORD_CHARS_REGEX.test(password))
+    errors[field] =
+      'Kata sandi hanya boleh berisi huruf, angka, dan simbol aman (!@#%^*_-+=.?) tanpa spasi';
   else if (!/[a-z]/.test(password) || !/[A-Z]/.test(password) || !/\d/.test(password))
     errors[field] = 'Kata sandi harus mengandung huruf besar, huruf kecil, dan angka';
 
   if (!confirm) errors.confirmPassword = 'Konfirmasi kata sandi wajib diisi';
+  else if (confirm.length > LIMITS.PASSWORD_MAX)
+    errors.confirmPassword = `Konfirmasi kata sandi maksimal ${LIMITS.PASSWORD_MAX} karakter`;
   else if (password !== confirm) errors.confirmPassword = 'Konfirmasi kata sandi tidak cocok';
 };
 
@@ -42,7 +53,11 @@ const validateRegister = (body = {}) => {
   const errors = {};
 
   if (!name) errors.name = 'Nama wajib diisi';
-  else if (name.length < 3 || name.length > 150) errors.name = 'Nama harus 3-150 karakter';
+  else if (name.length < LIMITS.NAME_MIN || name.length > LIMITS.NAME_MAX)
+    errors.name = `Nama harus ${LIMITS.NAME_MIN}–${LIMITS.NAME_MAX} karakter`;
+  else if (!PERSON_NAME_REGEX.test(name))
+    errors.name = 'Nama lengkap hanya boleh berisi huruf dan tanda baca nama yang wajar';
+
   checkEmail(email, errors);
   checkPassword('password', password, confirmPassword, errors);
   throwIfErrors(errors);
@@ -59,13 +74,18 @@ const validateEmailOnly = (body = {}) => {
   return { email, recaptchaToken: body.recaptchaToken };
 };
 
-// Validasi input body login (email, password tidak kosong, dan token reCAPTCHA).
+// Validasi input body login (email, password dalam batas & whitelist simbol aman, token reCAPTCHA).
 const validateLogin = (body = {}) => {
   const email = normalizeEmail(body.email);
   const password = str(body.password);
   const errors = {};
   checkEmail(email, errors);
   if (!password) errors.password = 'Kata sandi wajib diisi';
+  else if (password.length > LIMITS.PASSWORD_MAX)
+    errors.password = `Kata sandi maksimal ${LIMITS.PASSWORD_MAX} karakter`;
+  else if (!PASSWORD_CHARS_REGEX.test(password))
+    errors.password =
+      'Kata sandi hanya boleh berisi huruf, angka, dan simbol aman (!@#%^*_-+=.?) tanpa spasi';
   throwIfErrors(errors);
   return { email, password, recaptchaToken: body.recaptchaToken };
 };

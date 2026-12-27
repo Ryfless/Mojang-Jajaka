@@ -1,6 +1,7 @@
 // Middleware parser multipart/form-data native (Node.js v24) dan deteksi MIME via magic bytes.
 // Memakai: src/utils/httpError.js; dipakai oleh: src/routes/participant.routes.js (serta upload branding Modul 8).
 const HttpError = require('../utils/httpError');
+const { LIMITS, validateSafeFilename } = require('../utils/inputGuard');
 
 // Deteksi tipe MIME sebenarnya dari header biner file (magic bytes) serta sanitasi opsional SVG khusus logo.
 const detectMimeFromBuffer = (buffer, { allowSvg = false } = {}) => {
@@ -106,9 +107,13 @@ const parseSingleFileUpload = ({ fieldName = 'file', maxBytes = 5 * 1024 * 1024,
       throw new HttpError(413, `Ukuran berkas melebihi batas maksimal ${limitLabel}.`);
     }
 
+    const nameCheck = validateSafeFilename(String(file.name || 'upload'), LIMITS.FILENAME_MAX);
+    if (!nameCheck.ok) {
+      throw new HttpError(400, nameCheck.error);
+    }
     const detectedMime = detectMimeFromBuffer(buffer, { allowSvg });
     req.uploadedFile = {
-      originalName: String(file.name || 'upload').slice(0, 255),
+      originalName: nameCheck.value,
       declaredMime: file.type || '',
       mimeType: detectedMime || file.type || 'application/octet-stream',
       detectedMime,

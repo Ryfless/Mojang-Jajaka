@@ -62,7 +62,7 @@ const saveDraftApplication = async (userId, fields) => {
     if (existing && (existing.status !== 'draft' || existing.locked_status)) {
       throw new HttpError(
         403,
-        'Pendaftaran sudah dikirim dan dikunci (read-only). Data tidak dapat diubah kembali.',
+        'Pendaftaran sudah dikirim dan dikunci dalam mode baca saja. Data tidak dapat diubah kembali.',
       );
     }
 
@@ -121,12 +121,13 @@ const validateCompletenessForSubmit = (app) => {
       errors.birthDate = 'Usia peserta harus berada dalam rentang 17–24 tahun';
     }
   }
-  if (!app.height || app.height < 1 || app.height > 300) {
-    errors.height = 'Tinggi badan wajib diisi (1–300 cm)';
+  const minH = app.category === 'Jajaka' ? 170 : 165;
+  if (!app.height || app.height < minH || app.height > 220) {
+    errors.height = `Tinggi badan kategori ${app.category || 'peserta'} wajib ${minH}–220 cm`;
   }
   const weight = app.weight !== null && app.weight !== undefined ? Number(app.weight) : NaN;
-  if (!Number.isFinite(weight) || weight < 25 || weight > 250) {
-    errors.weight = 'Berat badan wajib diisi (25–250 kg)';
+  if (!Number.isFinite(weight) || weight < 30 || weight > 180) {
+    errors.weight = 'Berat badan wajib diisi (30–180 kg)';
   }
   if (!app.education) errors.education = 'Kategori pendidikan/aktivitas wajib dipilih';
   if (!app.district || !normalizeDistrictName(app.district)) {
@@ -134,7 +135,7 @@ const validateCompletenessForSubmit = (app) => {
   }
   if (!app.address) errors.address = 'Alamat lengkap wajib diisi';
   if (app.eligibility !== true) {
-    errors.eligibility = 'Checklist seluruh persyaratan wajib dicentang';
+    errors.eligibility = 'Daftar periksa seluruh persyaratan wajib dicentang';
   }
   return errors;
 };
@@ -159,14 +160,14 @@ const submitApplication = async (userId) => {
       throw new HttpError(400, 'Draft pendaftaran belum ditemukan. Lengkapi formulir terlebih dahulu.');
     }
     if (app.status !== 'draft' || app.locked_status) {
-      throw new HttpError(409, 'Pendaftaran sudah dikirim sebelumnya dan dikunci (read-only).');
+      throw new HttpError(409, 'Pendaftaran sudah dikirim sebelumnya dan dikunci dalam mode baca saja.');
     }
 
     const fieldErrors = validateCompletenessForSubmit(app);
     if (Object.keys(fieldErrors).length) {
       throw new HttpError(
         400,
-        'Lengkapi seluruh data diri dan checklist persyaratan sebelum mengirim.',
+        'Lengkapi seluruh data diri dan daftar periksa persyaratan sebelum mengirim.',
         fieldErrors,
       );
     }

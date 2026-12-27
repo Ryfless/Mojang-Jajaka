@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
-import { FileText, Loader2, RefreshCw, Sparkles } from 'lucide-react'
+import { CheckCircle2, FileText, Loader2, RefreshCw } from 'lucide-react'
 import {
   apiFetchAtsSummary,
   apiRegenerateAtsSummary,
+  isModuleLive,
   type AtsSummaryResponse,
 } from '@/services/moka-api-client'
-import { isBackendMode } from '@/services/moka-mock-service'
+import { dateLabel } from './types'
 import { Alert, Button, Panel, Text } from './ui'
 
 const criteria = [
@@ -33,124 +34,146 @@ function LiveAtsPanel({
 
   useEffect(() => {
     let active = true
-    setLoading(true)
-    setError('')
-    setSummary(null)
-
     apiFetchAtsSummary(applicationId)
       .then((res) => {
-        if (active) setSummary(res)
+        if (!active) return
+        setSummary(res)
+        setError('')
+        setLoading(false)
       })
       .catch((e) => {
-        if (active) setError((e as Error).message || 'Gagal memuat ringkasan AI CV Assist.')
+        if (!active) return
+        setError((e as Error).message || 'Ringkasan profil belum dapat dimuat.')
+        setLoading(false)
       })
-      .finally(() => {
-        if (active) setLoading(false)
-      })
-
     return () => {
       active = false
     }
   }, [applicationId])
 
-  const regenerate = async () => {
+  const handleRegenerate = async () => {
+    if (regenerating) return
     setRegenerating(true)
     setError('')
     try {
       const res = await apiRegenerateAtsSummary(applicationId)
       setSummary(res)
     } catch (e) {
-      setError((e as Error).message || 'Gagal memperbarui ringkasan AI.')
+      setError((e as Error).message || 'Gagal memperbarui ringkasan profil.')
     } finally {
       setRegenerating(false)
     }
   }
 
-  const isGemini = summary ? !summary.isSimulation : false
+  const handleRetryLoad = () => {
+    setLoading(true)
+    setError('')
+    apiFetchAtsSummary(applicationId)
+      .then((res) => {
+        setSummary(res)
+      })
+      .catch((e) => {
+        setError((e as Error).message || 'Ringkasan profil belum dapat dimuat.')
+      })
+      .finally(() => {
+        setLoading(false)
+      })
+  }
 
   return (
     <Panel>
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          {isGemini ? (
-            <Sparkles size={21} className="text-brand" />
-          ) : (
-            <FileText size={21} className="text-brand" />
-          )}
-          <Text as="h2" className="font-serif text-xl">
-            Ringkasan Personal (AI CV Assist)
-          </Text>
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+        <div className="flex items-start gap-3">
+          <FileText size={20} className="mt-0.5 shrink-0 text-brand" />
+          <div>
+            <Text as="h2" className="font-serif text-xl">
+              Ringkasan profil & CV
+            </Text>
+            <Text className="mt-1 text-[11px] text-muted">
+              {summary?.disclaimer || 'Alat Bantu Peninjauan — Bukan Keputusan Resmi'}
+            </Text>
+          </div>
         </div>
-        {summary && (
-          <span
-            className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${
-              isGemini
-                ? 'border-brand/30 bg-brand/5 text-brand'
-                : 'border-line bg-canvas text-muted'
-            }`}
-          >
-            {isGemini ? 'Gemini AI' : 'Fallback Biodata'}
-          </span>
-        )}
+        <Button
+          variant="secondary"
+          busy={regenerating}
+          disabled={loading}
+          className="!min-h-8 !gap-1.5 !px-3 !py-1.5 !text-xs"
+          onClick={() => void handleRegenerate()}
+        >
+          <RefreshCw size={13} className={regenerating ? 'animate-spin' : ''} />
+          Perbarui ringkasan
+        </Button>
       </div>
 
-      <Alert className="mb-5 !text-xs">
-        {summary?.disclaimer || 'Alat Bantu Peninjauan — Bukan Keputusan Resmi'}. Ringkasan bersifat
-        read-only serta tidak memuat skor, ranking, atau rekomendasi kelulusan otomatis.
-      </Alert>
-
-      {error && (
-        <Alert tone="error" className="mb-4 !text-xs">
-          {error}
-        </Alert>
-      )}
-
       {loading ? (
-        <div className="flex items-center gap-2.5 py-8 text-sm text-muted">
+        <div
+          role="status"
+          className="flex min-h-40 items-center justify-center gap-2.5 text-xs text-muted"
+        >
           <Loader2 size={18} className="animate-spin text-brand" />
-          <span>Menyusun ringkasan CV peserta…</span>
+          <span>Menyusun ringkasan profil dan CV peserta…</span>
+        </div>
+      ) : error && !summary ? (
+        <div className="space-y-4">
+          <Alert tone="error" className="!text-xs">
+            {error}
+          </Alert>
+          <Button variant="secondary" className="!min-h-9 !text-xs" onClick={handleRetryLoad}>
+            Muat ulang ringkasan
+          </Button>
         </div>
       ) : summary ? (
-        <div className="space-y-5">
+        <>
+          {error && (
+            <Alert tone="error" className="mb-4 !text-xs">
+              {error}
+            </Alert>
+          )}
           <Text className="text-sm leading-8 text-ink">{summary.summaryText}</Text>
 
-          {summary.highlights.length > 0 && (
-            <div className="rounded-xl border border-line bg-canvas/55 p-4">
-              <Text className="mb-2.5 text-xs font-semibold text-ink">Poin Penting Peserta</Text>
-              <ul className="list-disc space-y-1.5 pl-5 text-xs leading-6 text-muted">
+          {summary.highlights?.length > 0 && (
+            <div className="mt-5 rounded-xl border border-line bg-canvas/40 p-4">
+              <Text className="mb-3 text-[10px] font-semibold uppercase tracking-[0.16em] text-brand">
+                Sorotan utama
+              </Text>
+              <ul className="space-y-2 text-xs leading-6 text-ink">
                 {summary.highlights.map((item, idx) => (
-                  <li key={idx}>{item}</li>
+                  <li key={`${idx}-${item.slice(0, 24)}`} className="flex items-start gap-2.5">
+                    <CheckCircle2 size={14} className="mt-1 shrink-0 text-brand/75" />
+                    <span>{item}</span>
+                  </li>
                 ))}
               </ul>
             </div>
           )}
 
-          {summary.sourceMetadata && (
+          <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-line/70 pt-4">
             <Text className="text-[11px] text-muted">
-              Sumber: {isGemini ? `Gemini (${summary.sourceMetadata.model || 'AI'})` : 'Ringkasan biodata'}
-              {summary.sourceMetadata.cvAttached
-                ? ` · CV terlampir (${summary.sourceMetadata.cvFilename || 'PDF'})`
-                : ''}
-              {' · '}Diperbarui {new Date(summary.generatedAt).toLocaleString('id-ID')}
+              {summary.sourceMetadata?.cvFilename
+                ? `Sumber CV: ${summary.sourceMetadata.cvFilename}`
+                : hasCV
+                  ? 'CV terlampir'
+                  : 'CV belum diunggah'}
+              {summary.generatedAt ? ` · Diperbarui ${dateLabel(summary.generatedAt, true)}` : ''}
             </Text>
-          )}
-        </div>
-      ) : null}
+            <Button
+              variant="secondary"
+              className="!min-h-9 !text-xs"
+              disabled={!hasCV}
+              onClick={onViewCV}
+            >
+              Tinjau CV asli
+            </Button>
+          </div>
 
-      <div className="mt-6 flex flex-wrap gap-3">
-        <Button variant="secondary" disabled={!hasCV} onClick={onViewCV}>
-          Tinjau CV asli
-        </Button>
-        <Button
-          variant="secondary"
-          busy={regenerating}
-          disabled={loading || regenerating}
-          onClick={() => void regenerate()}
-        >
-          <RefreshCw size={14} className={regenerating ? 'animate-spin' : ''} />
-          Perbarui ringkasan AI
-        </Button>
-      </div>
+          <Alert className="mt-4 !text-xs">
+            Ringkasan ini disusun otomatis tanpa skor maupun peringkat sebagai alat bantu
+            peninjauan awal. Panitia tetap wajib memeriksa berkas CV asli sebelum menetapkan
+            keputusan administrasi.
+          </Alert>
+        </>
+      ) : null}
     </Panel>
   )
 }
@@ -164,8 +187,15 @@ export default function AICVSimulation({
   hasCV: boolean
   onViewCV: () => void
 }) {
-  if (isBackendMode && applicationId) {
-    return <LiveAtsPanel applicationId={applicationId} hasCV={hasCV} onViewCV={onViewCV} />
+  if (isModuleLive('ai') && applicationId) {
+    return (
+      <LiveAtsPanel
+        key={applicationId}
+        applicationId={applicationId}
+        hasCV={hasCV}
+        onViewCV={onViewCV}
+      />
+    )
   }
 
   return (

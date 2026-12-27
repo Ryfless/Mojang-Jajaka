@@ -20,7 +20,7 @@ export const PARTICIPANT_SCENARIOS: ParticipantScenario[] = [
     label: 'Siti Rahma Putri (Lolos & Buka Hasil)',
     shortLabel: 'Lolos / Buka Hasil',
     description:
-      'Lolos administrasi dengan jadwal pembukaan hasil sudah tiba (uji hitung mundur 3-2-1 & jadwal interview).',
+      'Lolos administrasi dengan jadwal pembukaan hasil sudah tiba (uji hitung mundur 3-2-1 & jadwal wawancara).',
   },
   {
     id: 'pending',
@@ -28,7 +28,7 @@ export const PARTICIPANT_SCENARIOS: ParticipantScenario[] = [
     label: 'Alya Nurhaliza (Menunggu Verifikasi)',
     shortLabel: 'Menunggu Verifikasi',
     description:
-      'Seluruh 5 berkas wajib telah dikirim (read-only) dan menunggu keputusan akhir panitia.',
+      'Seluruh 5 berkas wajib telah dikirim dalam mode baca saja dan menunggu keputusan akhir panitia.',
   },
   {
     id: 'rejected',
@@ -41,10 +41,10 @@ export const PARTICIPANT_SCENARIOS: ParticipantScenario[] = [
   {
     id: 'draft',
     userId: 'user-jajaka-2',
-    label: 'Bagas Mahendra (Draft Wizard 3 Langkah)',
-    shortLabel: 'Draft / Wizard 3 Langkah',
+    label: 'Bagas Mahendra (Draft Alur 3 Langkah)',
+    shortLabel: 'Draft / Alur 3 Langkah',
     description:
-      'Status draft belum terkirim; langsung membuka wizard 01 Formulir → 02 Upload Dokumen → 03 Pratinjau & Kirim.',
+      'Status draft belum terkirim; langsung membuka alur pendaftaran 01 Formulir → 02 Unggah Dokumen → 03 Pratinjau & Kirim.',
   },
 ]
 
@@ -455,15 +455,15 @@ export function createInitialMockState(): MokaStoreState {
       phone: '081234567810',
       category: 'Jajaka',
       birthDate: '2001-03-08',
-      height: 167,
+      height: 172,
       weight: 63,
-      education: 'Wiraswasta',
+      education: 'Wiraswasta / Wirausaha',
       address: 'Jl. Alternatif Cibubur – Cileungsi No. 102',
       district: 'Cileungsi',
       eligibility: true,
       status: 'rejected',
       reviewNote:
-        'Tinggi badan belum memenuhi batas minimum kategori Jajaka (170 cm) sesuai ketentuan administrasi.',
+        'Bukti domisili pada berkas KTP/KK belum menunjukkan alamat aktif di wilayah Kabupaten Bogor sesuai ketentuan administrasi.',
       winner: false,
       resultPublished: false,
       submittedAt: t10,
@@ -572,7 +572,7 @@ export function createInitialMockState(): MokaStoreState {
       date: isoOffset(6, 13, 30),
       location: 'Ruang Rapat Dinas Kebudayaan & Pariwisata Kabupaten Bogor, Cibinong',
       link: '',
-      note: 'Draft jadwal interview gelombang 2 untuk peserta lolos administrasi.',
+      note: 'Draft jadwal wawancara gelombang 2 untuk peserta lolos administrasi.',
       status: 'draft',
       createdAt: t1,
       updatedAt: t1,
@@ -639,7 +639,7 @@ export function createInitialMockState(): MokaStoreState {
       action: 'administrative-decision',
       application: 'app-moka-010',
       result: 'rejected',
-      note: 'Tinggi badan belum memenuhi batas minimum kategori Jajaka (170 cm) sesuai ketentuan administrasi.',
+      note: 'Bukti domisili pada berkas KTP/KK belum menunjukkan alamat aktif di wilayah Kabupaten Bogor sesuai ketentuan administrasi.',
       actorName: 'Nadia Kusuma',
       recordedAt: t7,
       createdAt: t7,

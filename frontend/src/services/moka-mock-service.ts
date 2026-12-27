@@ -1,18 +1,59 @@
 import {
+  apiMokaAuthRequest,
+  apiMokaCommitteeRequest,
+  apiMokaParticipantRequest,
+  apiMokaScheduleRequest,
+  apiMokaThemeRequest,
+  apiUploadAvatar,
+  apiUploadDocument,
+  isBackendEnabled,
+  isModuleLive,
+  type BackendModule,
+} from '@/services/moka-api-client'
+import {
   COMMITTEE_USER_ID,
   DEFAULT_PARTICIPANT_ID,
   createInitialMockState,
 } from '@/data/dummy-moka'
+
+export { isBackendEnabled, isModuleLive, type BackendModule }
+
+const AUTH_ACTIONS = new Set([
+  'session',
+  'login',
+  'signup',
+  'logout',
+  'forgot-password-request',
+  'forgot-password-verify',
+  'forgot-password-reset',
+])
+
+const PARTICIPANT_ONLY_ACTIONS = new Set([
+  'save',
+  'submit',
+  'avatar-reset',
+  'selection-result',
+])
+
+const COMMITTEE_REVIEW_ACTIONS = new Set(['review-document', 'review'])
+const SCHEDULE_ACTIONS = new Set(['settings', 'schedule'])
+const THEME_ACTIONS = new Set(['theme-settings', 'theme-reset'])
+import {
+  EMAIL_REGEX,
+  FIELD_LIMITS,
+  PASSWORD_CHARS_REGEX,
+  PERSON_NAME_REGEX,
+  PHONE_ID_REGEX,
+  WEIGHT_REGEX,
+  YEAR_4_REGEX,
+  detectUnsafeText,
+  getMinHeightForCategory,
+  validateSafeFilename,
+} from '@/lib/input-guards'
 import { documentTypes, uploadDocumentTypes } from '@/lib/moka'
 import { registrationIsClosed, selectionIsOpen } from '@/lib/moka-policy'
 import { currentDocuments, documentReviewState, relationID } from '@/lib/moka-review'
 import { DEFAULT_THEME, applyThemeToDocument, resolveTheme } from '@/lib/theme'
-import {
-  apiMokaRequest,
-  apiUploadAvatar,
-  apiUploadDocument,
-  isBackendEnabled,
-} from './moka-api-client'
 import type {
   Application,
   ApplicationCategory,
@@ -30,9 +71,6 @@ import type {
 const STORAGE_KEY = 'moka_frontend_state_v5'
 const MAX_LOCALSTORAGE_FILE_BYTES = 400_000
 const inMemoryFileUrls = new Map<string, string>()
-
-// Aktifkan mode integrasi backend nyata bila VITE_API_BASE_URL terisi di frontend/.env.
-export const isBackendMode = isBackendEnabled()
 
 function loadState(): MokaStoreState {
   if (typeof window === 'undefined') return createInitialMockState()
@@ -387,11 +425,15 @@ export async function uploadMockDocument(
   file: File,
   onProgress?: (progress: number) => void,
 ): Promise<{ success: true; document: MokaDocument }> {
-  if (isBackendMode) {
+  if (isModuleLive('participant')) {
     return apiUploadDocument(kind, file, onProgress)
   }
   if (!uploadDocumentTypes.some((type) => type.key === kind)) {
     throw new Error('Template hanya untuk diunduh dan tidak perlu diunggah kembali.')
+  }
+  const filenameErr = validateSafeFilename(file.name, FIELD_LIMITS.FILENAME_MAX)
+  if (filenameErr) {
+    throw new Error(filenameErr)
   }
   if (!file.size) {
     throw new Error('Pilih berkas yang tidak kosong untuk diunggah.')
@@ -470,7 +512,7 @@ export async function uploadMockDocument(
 }
 
 export async function uploadMockAvatar(file: File): Promise<{ success: true }> {
-  if (isBackendMode) {
+  if (isModuleLive('participant')) {
     return apiUploadAvatar(file)
   }
   if (!file.size || !['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
@@ -510,9 +552,32 @@ export async function mokaApi(
   roleContext?: MokaRole,
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
 ): Promise<any> {
-  if (isBackendMode) {
-    return apiMokaRequest(action, data, roleContext)
+  if (AUTH_ACTIONS.has(action) && isModuleLive('auth')) {
+    return apiMokaAuthRequest(action, data)
   }
+  if (isModuleLive('participant')) {
+    if (PARTICIPANT_ONLY_ACTIONS.has(action)) {
+      return apiMokaParticipantRequest(action, data)
+    }
+    if ((action === 'workspace' || action === 'policy') && roleContext !== 'committee') {
+      return apiMokaParticipantRequest(action, data)
+    }
+  }
+  if (isModuleLive('committee')) {
+    if (COMMITTEE_REVIEW_ACTIONS.has(action)) {
+      return apiMokaCommitteeRequest(action, data)
+    }
+    if ((action === 'workspace' || action === 'policy') && roleContext === 'committee') {
+      return apiMokaCommitteeRequest(action, data)
+    }
+  }
+  if (SCHEDULE_ACTIONS.has(action) && isModuleLive('schedule')) {
+    return apiMokaScheduleRequest(action, data)
+  }
+  if (THEME_ACTIONS.has(action) && isModuleLive('theme')) {
+    return apiMokaThemeRequest(action, data)
+  }
+
   const state = loadState()
   const payload = (data ?? {}) as Record<string, unknown>
 
@@ -552,8 +617,14 @@ export async function mokaApi(
     if (registrationIsClosed(state.settings)) {
       throw new Error('Batas akhir pendaftaran telah berakhir. Pendaftaran peserta baru sudah ditutup.')
     }
-    const rawName = text(payload.name, 150)
-    const rawEmail = text(payload.email, 254).toLowerCase()
+    const rawName = text(payload.name, FIELD_LIMITS.NAME_MAX)
+    const rawEmail = text(payload.email, FIELD_LIMITS.EMAIL_MAX).toLowerCase()
+    if (rawName && (rawName.length < FIELD_LIMITS.NAME_MIN || !PERSON_NAME_REGEX.test(rawName))) {
+      throw new Error('Nama lengkap harus 3–60 karakter huruf dan tanda baca nama yang wajar.')
+    }
+    if (rawEmail && !EMAIL_REGEX.test(rawEmail)) {
+      throw new Error(`Masukkan alamat email yang valid (maksimal ${FIELD_LIMITS.EMAIL_MAX} karakter).`)
+    }
 
     if (!rawName && !rawEmail) {
       state.activeParticipantId = 'user-jajaka-2'
@@ -590,10 +661,12 @@ export async function mokaApi(
   }
 
   if (action === 'forgot-password-request') {
-    const email = text(payload.email, 254).toLowerCase()
+    const email = text(payload.email, FIELD_LIMITS.EMAIL_MAX).toLowerCase()
     const forceResend = payload.forceResend === true
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      throw new Error('Masukkan alamat email yang valid, misalnya nama@email.com.')
+    if (!EMAIL_REGEX.test(email)) {
+      throw new Error(
+        `Masukkan alamat email yang valid (maksimal ${FIELD_LIMITS.EMAIL_MAX} karakter), misalnya nama@email.com.`,
+      )
     }
 
     if (forceResend && state.passwordReset?.email === email) {
@@ -642,7 +715,7 @@ export async function mokaApi(
   }
 
   if (action === 'forgot-password-verify') {
-    const email = text(payload.email, 254).toLowerCase()
+    const email = text(payload.email, FIELD_LIMITS.EMAIL_MAX).toLowerCase()
     const otp = text(payload.otp, 10).replace(/\D/g, '')
     const session = state.passwordReset
 
@@ -681,7 +754,7 @@ export async function mokaApi(
   }
 
   if (action === 'forgot-password-reset') {
-    const email = text(payload.email, 254).toLowerCase()
+    const email = text(payload.email, FIELD_LIMITS.EMAIL_MAX).toLowerCase()
     const resetToken = text(payload.resetToken, 120)
     const password = typeof payload.password === 'string' ? payload.password : ''
     const confirmPassword = typeof payload.confirmPassword === 'string' ? payload.confirmPassword : ''
@@ -692,11 +765,16 @@ export async function mokaApi(
         'Sesi pemulihan kata sandi tidak valid atau sudah selesai. Ulangi dari langkah awal.',
       )
     }
-    if (password.length < 8) {
-      throw new Error('Kata sandi baru minimal 8 karakter.')
+    if (password.length < FIELD_LIMITS.PASSWORD_MIN || password.length > FIELD_LIMITS.PASSWORD_MAX) {
+      throw new Error(`Kata sandi baru harus ${FIELD_LIMITS.PASSWORD_MIN}–${FIELD_LIMITS.PASSWORD_MAX} karakter.`)
     }
-    if (!/[A-Za-z]/.test(password) || !/\d/.test(password)) {
-      throw new Error('Kata sandi baru harus memuat kombinasi huruf dan angka.')
+    if (!PASSWORD_CHARS_REGEX.test(password)) {
+      throw new Error(
+        'Kata sandi hanya boleh berisi huruf, angka, dan simbol aman (!@#%^*_-+=.?) tanpa spasi.',
+      )
+    }
+    if (!/[a-z]/.test(password) || !/[A-Z]/.test(password) || !/\d/.test(password)) {
+      throw new Error('Kata sandi baru harus memuat huruf besar, huruf kecil, dan angka.')
     }
     if (password !== confirmPassword) {
       throw new Error('Konfirmasi kata sandi tidak sama dengan kata sandi baru.')
@@ -782,13 +860,52 @@ export async function mokaApi(
     if (category && !['Mojang', 'Jajaka'].includes(category)) {
       throw new Error('Pilih kategori Mojang atau Jajaka.')
     }
-    const height = payload.height ? Number(payload.height) : null
-    if (height !== null && (!Number.isFinite(height) || height <= 0 || height > 300)) {
-      throw new Error('Isi tinggi badan yang valid dalam sentimeter.')
+    const rawFullName = text(payload.fullName, FIELD_LIMITS.NAME_MAX)
+    if (rawFullName && (rawFullName.length < FIELD_LIMITS.NAME_MIN || !PERSON_NAME_REGEX.test(rawFullName))) {
+      throw new Error('Nama lengkap harus 3–60 karakter huruf dan tanda baca nama yang wajar.')
     }
-    const weight = payload.weight ? Number(payload.weight) : null
-    if (weight !== null && (!Number.isFinite(weight) || weight < 25 || weight > 250)) {
-      throw new Error('Isi berat badan yang valid dalam kilogram (25–250 kg).')
+    const rawPhone = text(payload.phone, FIELD_LIMITS.PHONE_MAX)
+    if (rawPhone && !PHONE_ID_REGEX.test(rawPhone)) {
+      throw new Error('Nomor telepon harus diawali 08 dan terdiri dari 10–15 digit angka.')
+    }
+    const rawHeight = payload.height !== undefined && payload.height !== null ? String(payload.height).trim() : ''
+    const height = rawHeight ? Number(rawHeight) : null
+    if (height !== null) {
+      if (!category) {
+        throw new Error('Pilih kategori Mojang atau Jajaka terlebih dahulu.')
+      }
+      const minH = getMinHeightForCategory(category)
+      if (
+        !/^\d{1,3}$/.test(rawHeight) ||
+        !Number.isInteger(height) ||
+        height < minH ||
+        height > FIELD_LIMITS.HEIGHT_MAX
+      ) {
+        throw new Error(
+          `Tinggi badan kategori ${category} wajib ${minH}–${FIELD_LIMITS.HEIGHT_MAX} cm.`,
+        )
+      }
+    }
+    const rawWeight = payload.weight !== undefined && payload.weight !== null ? String(payload.weight).trim() : ''
+    const weight = rawWeight ? Number(rawWeight) : null
+    if (
+      weight !== null &&
+      (!WEIGHT_REGEX.test(rawWeight) ||
+        !Number.isFinite(weight) ||
+        weight < FIELD_LIMITS.WEIGHT_MIN ||
+        weight > FIELD_LIMITS.WEIGHT_MAX)
+    ) {
+      throw new Error(
+        `Berat badan harus berada antara ${FIELD_LIMITS.WEIGHT_MIN}–${FIELD_LIMITS.WEIGHT_MAX} kg (maks. 1 angka desimal).`,
+      )
+    }
+    const rawAddress = typeof payload.address === 'string' ? payload.address.trim() : ''
+    if (rawAddress.length > FIELD_LIMITS.ADDRESS_MAX) {
+      throw new Error(`Alamat maksimal ${FIELD_LIMITS.ADDRESS_MAX} karakter.`)
+    }
+    const unsafeAddr = detectUnsafeText(rawAddress, { multiline: true })
+    if (unsafeAddr) {
+      throw new Error(`Alamat ${unsafeAddr}.`)
     }
     const birthDate = text(payload.birthDate, 10)
     if (birthDate && !/^\d{4}-\d{2}-\d{2}$/.test(birthDate)) {
@@ -802,14 +919,14 @@ export async function mokaApi(
 
     const nowISO = new Date().toISOString()
     const fields = {
-      fullName: text(payload.fullName, 150),
-      phone: text(payload.phone, 40),
+      fullName: rawFullName,
+      phone: rawPhone,
       category: (category as ApplicationCategory) || null,
       height,
-      weight,
+      weight: weight !== null ? Math.round(weight * 10) / 10 : null,
       birthDate: birthDate || null,
       education: text(payload.education, 200),
-      address: text(payload.address, 1000),
+      address: rawAddress,
       district: text(payload.district, 150),
       eligibility: payload.eligibility === true,
     }
@@ -863,7 +980,7 @@ export async function mokaApi(
       !app.education ||
       !app.eligibility
     ) {
-      throw new Error('Lengkapi data diri dan checklist persyaratan sebelum mengirim.')
+      throw new Error('Lengkapi data diri dan daftar periksa persyaratan sebelum mengirim.')
     }
     const latestDocs = currentDocuments(
       state.documents.filter((doc) => relationID(doc.owner) === user.id),
@@ -918,12 +1035,29 @@ export async function mokaApi(
       ...(state.settings.theme || DEFAULT_THEME),
       ...(payload as Partial<ThemePreferences>),
     })
-    const registrationNote = text(payload.registrationNote, 500)
+    const yearNum = Number(nextTheme.eventYear)
+    if (
+      !YEAR_4_REGEX.test(nextTheme.eventYear) ||
+      yearNum < FIELD_LIMITS.THEME_YEAR_MIN ||
+      yearNum > FIELD_LIMITS.THEME_YEAR_MAX
+    ) {
+      throw new Error(
+        `Tahun penyelenggaraan harus 4 digit antara ${FIELD_LIMITS.THEME_YEAR_MIN}–${FIELD_LIMITS.THEME_YEAR_MAX}.`,
+      )
+    }
+    const rawRegNote = typeof payload.registrationNote === 'string' ? payload.registrationNote.trim() : ''
+    if (rawRegNote.length > FIELD_LIMITS.THEME_NOTE_MAX) {
+      throw new Error(`Catatan periode maksimal ${FIELD_LIMITS.THEME_NOTE_MAX} karakter.`)
+    }
+    const unsafeRegNote = detectUnsafeText(rawRegNote, { multiline: true })
+    if (unsafeRegNote) {
+      throw new Error(`Catatan periode ${unsafeRegNote}.`)
+    }
     state.settings.theme = nextTheme
     state.settings.eventYear = nextTheme.eventYear
     if (typeof payload.registrationNote === 'string') {
       state.settings.registrationNote =
-        registrationNote || createInitialMockState().settings.registrationNote
+        rawRegNote || createInitialMockState().settings.registrationNote
     }
     state.settings.updatedAt = nowISO
     saveState(state)
@@ -985,7 +1119,14 @@ export async function mokaApi(
   if (action === 'review') {
     const appId = text(payload.id, 120)
     const status = text(payload.status, 40) as ApplicationStatus
-    const note = text(payload.note, 4000)
+    const note = typeof payload.note === 'string' ? payload.note.trim() : ''
+    if (note.length > FIELD_LIMITS.NOTE_MAX) {
+      throw new Error(`Catatan maksimal ${FIELD_LIMITS.NOTE_MAX} karakter.`)
+    }
+    const unsafeNote = detectUnsafeText(note, { multiline: true })
+    if (unsafeNote) {
+      throw new Error(`Catatan ${unsafeNote}.`)
+    }
     const confirmRequirements = payload.confirmRequirements === true
 
     if (!['accepted', 'rejected'].includes(status)) {
@@ -1035,9 +1176,9 @@ export async function mokaApi(
   if (action === 'schedule') {
     const id = text(payload.id, 120)
     const date = text(payload.date, 60)
-    const location = text(payload.location, 500)
-    const link = text(payload.link, 2000)
-    const note = text(payload.note, 4000)
+    const location = typeof payload.location === 'string' ? payload.location.trim() : ''
+    const link = typeof payload.link === 'string' ? payload.link.trim() : ''
+    const note = typeof payload.note === 'string' ? payload.note.trim() : ''
     const status = payload.cancelled
       ? 'cancelled'
       : payload.published
@@ -1045,10 +1186,24 @@ export async function mokaApi(
         : 'draft'
 
     if (!date || Number.isNaN(Date.parse(date)) || !location) {
-      throw new Error('Lengkapi tanggal, waktu, dan lokasi interview.')
+      throw new Error('Lengkapi tanggal, waktu, dan lokasi wawancara.')
     }
-    if (link && !/^https?:\/\//.test(link)) {
-      throw new Error('Gunakan tautan http atau https.')
+    if (location.length > FIELD_LIMITS.LOCATION_MAX) {
+      throw new Error(`Lokasi wawancara maksimal ${FIELD_LIMITS.LOCATION_MAX} karakter.`)
+    }
+    const unsafeLoc = detectUnsafeText(location, { multiline: false })
+    if (unsafeLoc) {
+      throw new Error(`Lokasi wawancara ${unsafeLoc}.`)
+    }
+    if (link && (link.length > FIELD_LIMITS.URL_MAX || !/^https?:\/\/\S+$/i.test(link))) {
+      throw new Error(`Gunakan tautan http atau https yang valid (maksimal ${FIELD_LIMITS.URL_MAX} karakter).`)
+    }
+    if (note.length > FIELD_LIMITS.NOTE_MAX) {
+      throw new Error(`Catatan wawancara maksimal ${FIELD_LIMITS.NOTE_MAX} karakter.`)
+    }
+    const unsafeSchNote = detectUnsafeText(note, { multiline: true })
+    if (unsafeSchNote) {
+      throw new Error(`Catatan wawancara ${unsafeSchNote}.`)
     }
 
     const isoDate = new Date(date).toISOString()

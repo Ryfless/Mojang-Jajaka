@@ -1,5 +1,5 @@
-// Validasi dan normalisasi input formulir pendaftaran peserta (wizard langkah 01 & kirim langkah 03).
-// Memakai: src/utils/httpError.js, src/constants/moka.constants.js; dipakai oleh: src/controllers/application.controller.js.
+// Validasi dan normalisasi input formulir pendaftaran peserta (alur langkah 01 & kirim langkah 03).
+// Memakai: src/utils/httpError.js, src/utils/inputGuard.js, src/constants/moka.constants.js; dipakai oleh: src/controllers/application.controller.js.
 const HttpError = require('../utils/httpError');
 const {
   BOGOR_DISTRICTS,
@@ -7,8 +7,15 @@ const {
   normalizeDistrictName,
   computeAgeYears,
 } = require('../constants/moka.constants');
-
-const PHONE_REGEX = /^[+\d\s()-]{8,40}$/;
+const {
+  LIMITS,
+  minHeightForCategory,
+  PERSON_NAME_REGEX,
+  PHONE_ID_REGEX,
+  INTEGER_STRING_REGEX,
+  WEIGHT_REGEX,
+  detectUnsafeText,
+} = require('../utils/inputGuard');
 
 // Rapikan input string dan pangkas spasi berlebih.
 const cleanText = (value) => (typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : '');
@@ -36,16 +43,17 @@ const validateSaveApplication = (body = {}) => {
   const errors = {};
 
   const fullName = isEmpty(body.fullName) ? null : cleanText(body.fullName);
-  if (fullName !== null && fullName.length > 150) {
-    errors.fullName = 'Nama lengkap maksimal 150 karakter';
+  if (fullName !== null) {
+    if (fullName.length < LIMITS.NAME_MIN || fullName.length > LIMITS.NAME_MAX) {
+      errors.fullName = `Nama lengkap harus ${LIMITS.NAME_MIN}–${LIMITS.NAME_MAX} karakter`;
+    } else if (!PERSON_NAME_REGEX.test(fullName)) {
+      errors.fullName = 'Nama lengkap hanya boleh berisi huruf dan tanda baca nama yang wajar';
+    }
   }
 
-  const phone = isEmpty(body.phone) ? null : cleanText(body.phone);
-  if (phone !== null) {
-    const digits = phone.replace(/\D/g, '');
-    if (phone.length > 40 || !PHONE_REGEX.test(phone) || digits.length < 8) {
-      errors.phone = 'Format nomor telepon tidak valid (minimal 8 digit)';
-    }
+  const phone = isEmpty(body.phone) ? null : typeof body.phone === 'string' ? body.phone.trim() : String(body.phone);
+  if (phone !== null && !PHONE_ID_REGEX.test(phone)) {
+    errors.phone = 'Nomor telepon harus diawali 08 dan terdiri dari 10–15 digit angka';
   }
 
   const category = isEmpty(body.category) ? null : cleanText(body.category);
@@ -70,9 +78,22 @@ const validateSaveApplication = (body = {}) => {
 
   let height = null;
   if (!isEmpty(body.height)) {
-    const num = Number(body.height);
-    if (!Number.isInteger(num) || num < 1 || num > 300) {
-      errors.height = 'Tinggi badan harus bilangan bulat antara 1–300 cm';
+    if (!category && !errors.category) {
+      errors.category = 'Pilih kategori Mojang atau Jajaka terlebih dahulu';
+    }
+    const minH = minHeightForCategory(category);
+    const rawHeight = String(body.height).trim();
+    const num = Number(rawHeight);
+    if (
+      !INTEGER_STRING_REGEX.test(rawHeight) ||
+      rawHeight.length > 3 ||
+      !Number.isInteger(num) ||
+      num < minH ||
+      num > LIMITS.HEIGHT_MAX
+    ) {
+      errors.height = category
+        ? `Tinggi badan kategori ${category} wajib ${minH}–${LIMITS.HEIGHT_MAX} cm`
+        : `Tinggi badan wajib ${LIMITS.HEIGHT_MIN_MOJANG}–${LIMITS.HEIGHT_MAX} cm (pilih kategori terlebih dahulu)`;
     } else {
       height = num;
     }
@@ -80,9 +101,15 @@ const validateSaveApplication = (body = {}) => {
 
   let weight = null;
   if (!isEmpty(body.weight)) {
-    const num = Number(body.weight);
-    if (!Number.isFinite(num) || num < 25 || num > 250) {
-      errors.weight = 'Berat badan harus berada antara 25–250 kg';
+    const rawWeight = String(body.weight).trim();
+    const num = Number(rawWeight);
+    if (
+      !WEIGHT_REGEX.test(rawWeight) ||
+      !Number.isFinite(num) ||
+      num < LIMITS.WEIGHT_MIN ||
+      num > LIMITS.WEIGHT_MAX
+    ) {
+      errors.weight = `Berat badan harus berada antara ${LIMITS.WEIGHT_MIN}–${LIMITS.WEIGHT_MAX} kg (maks. 1 angka desimal)`;
     } else {
       weight = Math.round(num * 10) / 10;
     }
@@ -90,41 +117,55 @@ const validateSaveApplication = (body = {}) => {
 
   let district = null;
   if (!isEmpty(body.district)) {
-    const normalized = normalizeDistrictName(body.district);
-    if (!normalized) {
-      errors.district = `Kecamatan harus salah satu dari ${BOGOR_DISTRICTS.length} kecamatan Kabupaten Bogor`;
+    const rawDistrict = typeof body.district === 'string' ? body.district.trim() : '';
+    const unsafeDistrict = rawDistrict ? detectUnsafeText(rawDistrict, { multiline: false }) : null;
+    if (rawDistrict.length > LIMITS.DISTRICT_MAX || unsafeDistrict) {
+      errors.district = `Kecamatan tidak valid${unsafeDistrict ? ` (${unsafeDistrict})` : ''}`;
     } else {
-      district = normalized;
+      const normalized = normalizeDistrictName(rawDistrict);
+      if (!normalized) {
+        errors.district = `Kecamatan harus salah satu dari ${BOGOR_DISTRICTS.length} kecamatan Kabupaten Bogor`;
+      } else {
+        district = normalized;
+      }
     }
   }
 
   let education = null;
   if (!isEmpty(body.education)) {
-    const rawEdu = cleanText(body.education);
-    const matched = EDUCATION_CATEGORIES.find((cat) => cat.toLowerCase() === rawEdu.toLowerCase());
-    if (!matched) {
-      errors.education = `Pendidikan/aktivitas harus salah satu dari ${EDUCATION_CATEGORIES.length} kategori resmi`;
+    const rawEdu = typeof body.education === 'string' ? body.education.trim().replace(/\s+/g, ' ') : '';
+    const unsafeEdu = rawEdu ? detectUnsafeText(rawEdu, { multiline: false }) : null;
+    if (rawEdu.length > LIMITS.EDUCATION_MAX || unsafeEdu) {
+      errors.education = `Pendidikan/aktivitas tidak valid${unsafeEdu ? ` (${unsafeEdu})` : ''}`;
     } else {
-      education = matched;
+      const matched = EDUCATION_CATEGORIES.find((cat) => cat.toLowerCase() === rawEdu.toLowerCase());
+      if (!matched) {
+        errors.education = `Pendidikan/aktivitas harus salah satu dari ${EDUCATION_CATEGORIES.length} kategori resmi`;
+      } else {
+        education = matched;
+      }
     }
   }
 
-  const address = isEmpty(body.address) ? null : typeof body.address === 'string' ? body.address.trim() : '';
-  if (address !== null && address.length > 1000) {
-    errors.address = 'Alamat maksimal 1000 karakter';
+  let address = null;
+  if (!isEmpty(body.address)) {
+    const rawAddress = typeof body.address === 'string' ? body.address.trim() : '';
+    const unsafeAddress = detectUnsafeText(rawAddress, { multiline: true });
+    if (rawAddress.length > LIMITS.ADDRESS_MAX) {
+      errors.address = `Alamat maksimal ${LIMITS.ADDRESS_MAX} karakter`;
+    } else if (unsafeAddress) {
+      errors.address = `Alamat ${unsafeAddress}`;
+    } else {
+      address = rawAddress;
+    }
   }
 
   if (Object.keys(errors).length) {
     throw new HttpError(400, 'Validasi formulir gagal', errors);
   }
 
-  // Beri petunjuk tinggi minimum sesuai kategori tanpa memblokir penyimpanan draft.
-  let heightAdvisory = null;
-  if (category === 'Mojang' && height !== null && height < 165) {
-    heightAdvisory = 'Petunjuk: tinggi minimum kategori Mojang adalah 165 cm.';
-  } else if (category === 'Jajaka' && height !== null && height < 170) {
-    heightAdvisory = 'Petunjuk: tinggi minimum kategori Jajaka adalah 170 cm.';
-  }
+  // Advisory dinonaktifkan karena batas minimum 165/170 cm kini ditegakkan langsung.
+  const heightAdvisory = null;
 
   return {
     fullName,
@@ -135,7 +176,7 @@ const validateSaveApplication = (body = {}) => {
     weight,
     district,
     education,
-    address: address || null,
+    address,
     eligibility: body.eligibility === true,
     heightAdvisory,
   };

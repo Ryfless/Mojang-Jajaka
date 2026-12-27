@@ -223,10 +223,10 @@ ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO timelines (title, description, sort_order, is_published)
 SELECT * FROM (VALUES
-  ('Pendaftaran & Unggah Dokumen', 'Peserta melengkapi wizard 3 langkah (formulir, unggah 5 dokumen wajib, pratinjau & kirim).', 1, TRUE),
+  ('Pendaftaran & Unggah Dokumen', 'Peserta melengkapi 3 tahapan pendaftaran (formulir, unggah 5 dokumen wajib, pratinjau & kirim).', 1, TRUE),
   ('Verifikasi Administrasi Panitia', 'Panitia memeriksa berkas digital & fisik serta menetapkan keputusan administrasi.', 2, TRUE),
   ('Pengumuman Hasil Seleksi', 'Peserta melihat hasil seleksi setelah waktu pembukaan hasil resmi tiba (WIB).', 3, TRUE),
-  ('Wawancara / Interview', 'Peserta lolos administrasi mengikuti jadwal interview yang dipublikasikan panitia.', 4, TRUE)
+  ('Tahap Wawancara', 'Peserta lolos administrasi mengikuti jadwal wawancara yang dipublikasikan panitia.', 4, TRUE)
 ) AS seed(title, description, sort_order, is_published)
 WHERE NOT EXISTS (SELECT 1 FROM timelines);
 
@@ -241,7 +241,7 @@ SELECT * FROM (VALUES
   (
     'Di mana mengunduh template CV & berkas?',
     ARRAY['template', 'cv', 'unduh', 'surat izin', 'formulir'],
-    'Surat Izin Orang Tua dan Formulir Pendaftaran hanya perlu diunduh untuk referensi, sedangkan Template CV diunduh lalu diunggah kembali setelah diisi pada langkah 02 Upload Dokumen.',
+    'Surat Izin Orang Tua dan Formulir Pendaftaran hanya perlu diunduh untuk referensi, sedangkan Template CV diunduh lalu diunggah kembali setelah diisi pada langkah 02 Unggah Dokumen.',
     TRUE, 2, TRUE
   ),
   (
@@ -251,9 +251,9 @@ SELECT * FROM (VALUES
     TRUE, 3, TRUE
   ),
   (
-    'Di mana melihat jadwal interview?',
+    'Di mana melihat jadwal wawancara?',
     ARRAY['interview', 'wawancara', 'jadwal', 'lokasi'],
-    'Jadwal interview terlihat oleh peserta berstatus Lolos administrasi setelah waktu pembukaan hasil seleksi tiba dan jadwal dipublikasikan oleh panitia.',
+    'Jadwal wawancara terlihat oleh peserta berstatus Lolos administrasi setelah waktu pembukaan hasil seleksi tiba dan jadwal dipublikasikan oleh panitia.',
     TRUE, 4, TRUE
   ),
   (

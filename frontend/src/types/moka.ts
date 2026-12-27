@@ -81,6 +81,9 @@ export interface MokaDocument {
   filesize?: number | null
   url?: string | null
   reviewStatus?: DocumentReviewStatus | null
+  physicalVerified?: boolean | null
+  physicalVerifiedByName?: string | null
+  physicalVerifiedAt?: string | null
   reviewNote?: string | null
   previousVersion?: string | null
   revisionNumber?: number | null
@@ -116,7 +119,11 @@ export interface ProfilePhoto {
 export interface ReviewHistory {
   id: string
   owner: string | MokaUser
-  action: 'document-upload' | 'document-review' | 'administrative-decision'
+  action:
+    | 'document-upload'
+    | 'document-review'
+    | 'physical-document-verify'
+    | 'administrative-decision'
   document?: string | null
   application?: string | null
   documentKind?: string | null
@@ -140,9 +147,26 @@ export interface MokaSetting {
   selectionReleaseAt?: string | null
   uploadNote?: string | null
   physicalNote?: string | null
+  whatsappGroupUrl?: string | null
+  interviewRequirementsNote?: string | null
+  contactPersonName?: string | null
+  contactPersonInfo?: string | null
+  announcementsPublishedAt?: string | null
   eventYear?: string | null
   theme?: ThemePreferences | null
   updatedAt?: string
+}
+
+export interface TimelineItem {
+  id: string
+  title: string
+  description?: string | null
+  startDate?: string | null
+  endDate?: string | null
+  sortOrder: number
+  isPublished: boolean
+  createdAt?: string | null
+  updatedAt?: string | null
 }
 
 export interface ParticipantScenario {

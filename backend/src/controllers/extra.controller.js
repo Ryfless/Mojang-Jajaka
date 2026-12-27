@@ -52,7 +52,7 @@ const regenerateAtsSummary = async (req, res) => {
 
 // Tolak 100% permintaan perubahan ringkasan ATS karena bersifat read-only (FR-4.5.7).
 const rejectAtsMutation = (req, res) => {
-  throw new HttpError(405, 'Ringkasan ATS bersifat read-only dan tidak dapat diubah melalui CMS.');
+  throw new HttpError(405, 'Ringkasan profil bersifat baca saja dan tidak dapat diubah melalui CMS.');
 };
 
 // Kembalikan daftar FAQ aktif, saran pertanyaan cepat, dan Contact Person resmi.

@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { CalendarDays, Eye, LockKeyhole, MapPin, ShieldCheck } from 'lucide-react'
+import { CalendarDays, ExternalLink, Eye, LockKeyhole, MapPin, ShieldCheck } from 'lucide-react'
 import { selectionIsOpen } from '@/lib/moka-policy'
 import { mokaApi } from '@/services/moka-mock-service'
 import type { Interview } from '@/types/moka'
-import { Alert, Badge, Button, Modal, Panel, Text } from './ui'
+import { Alert, AppLink, Badge, Button, Modal, Panel, Text } from './ui'
 import { dateLabel, type WorkspaceData } from './types'
 import { useServerClock } from './use-server-clock'
 
@@ -14,6 +14,12 @@ type Result = {
   releasedAt: string
   reviewNote?: string | null
   interviews?: Interview[]
+  followUpInfo?: {
+    whatsappGroupUrl?: string | null
+    attendanceRules?: string | null
+    contactPersonName?: string | null
+    contactPersonInfo?: string | null
+  } | null
 }
 
 export function FoldedHandsIcon({
@@ -184,7 +190,7 @@ export default function SelectionResult({
             <Text className="mt-4 font-medium">{result.name}</Text>
             <Text className="mx-auto mt-3 max-w-lg text-sm leading-8 text-muted">
               {result.winner
-                ? 'Berdasarkan verifikasi panitia, kamu dinyatakan lolos seleksi administrasi dan berhak mengikuti tahap interview.'
+                ? 'Berdasarkan verifikasi panitia, kamu dinyatakan lolos seleksi administrasi dan berhak mengikuti tahap wawancara.'
                 : 'Pada tahap seleksi administrasi ini kamu belum dapat melanjutkan ke tahap berikutnya. Terima kasih telah memperkenalkan potensi dan dedikasimu kepada MOKA.'}
             </Text>
             {result.reviewNote && (
@@ -197,36 +203,79 @@ export default function SelectionResult({
                 </Text>
               </div>
             )}
-            {result.winner && (
-              <div className="mt-6 space-y-3 text-left">
-                {(result.interviews ?? data.interviews).length ? (
-                  (result.interviews ?? data.interviews).map((item) => (
-                    <div key={item.id} className="rounded-xl border border-line bg-canvas p-4">
-                      <Text className="mb-3 text-xs font-semibold">
-                        Jadwal interview dari panitia
+            {result.winner && (() => {
+              const waUrl = result.followUpInfo?.whatsappGroupUrl || data.settings.whatsappGroupUrl
+              const rules =
+                result.followUpInfo?.attendanceRules || data.settings.interviewRequirementsNote
+              const cpName =
+                result.followUpInfo?.contactPersonName || data.settings.contactPersonName
+              const cpInfo =
+                result.followUpInfo?.contactPersonInfo || data.settings.contactPersonInfo
+              const hasFollowUp = Boolean(waUrl || rules || cpName || cpInfo)
+
+              return (
+                <div className="mt-6 space-y-3 text-left">
+                  {(result.interviews ?? data.interviews).length ? (
+                    (result.interviews ?? data.interviews).map((item) => (
+                      <div key={item.id} className="rounded-xl border border-line bg-canvas p-4">
+                        <Text className="mb-3 text-xs font-semibold">
+                          Jadwal wawancara dari panitia
+                        </Text>
+                        <Text className="flex items-center gap-2 text-xs">
+                          <CalendarDays size={15} />
+                          {dateLabel(item.date, true)}
+                        </Text>
+                        <Text className="mt-2 flex items-center gap-2 text-xs">
+                          <MapPin size={15} />
+                          {item.location}
+                        </Text>
+                        {item.note && (
+                          <Text className="mt-3 whitespace-pre-wrap text-xs leading-6 text-muted">
+                            {item.note}
+                          </Text>
+                        )}
+                      </div>
+                    ))
+                  ) : (
+                    <Alert className="!text-xs">
+                      Jadwal wawancara akan tersedia setelah dipublikasikan panitia untuk akunmu.
+                    </Alert>
+                  )}
+
+                  {hasFollowUp && (
+                    <div className="rounded-xl border border-success/25 bg-success/5 p-4">
+                      <Text className="text-xs font-semibold text-ink">
+                        Informasi tindak lanjut peserta lolos
                       </Text>
-                      <Text className="flex items-center gap-2 text-xs">
-                        <CalendarDays size={15} />
-                        {dateLabel(item.date, true)}
-                      </Text>
-                      <Text className="mt-2 flex items-center gap-2 text-xs">
-                        <MapPin size={15} />
-                        {item.location}
-                      </Text>
-                      {item.note && (
-                        <Text className="mt-3 whitespace-pre-wrap text-xs leading-6 text-muted">
-                          {item.note}
+                      {rules && (
+                        <Text className="mt-2 whitespace-pre-wrap text-xs leading-6 text-muted">
+                          {rules}
                         </Text>
                       )}
+                      {(cpName || cpInfo) && (
+                        <Text className="mt-2.5 text-xs text-ink">
+                          Narahubung:{' '}
+                          <span className="font-medium">
+                            {[cpName, cpInfo].filter(Boolean).join(' · ')}
+                          </span>
+                        </Text>
+                      )}
+                      {waUrl && /^https?:\/\//.test(waUrl) && (
+                        <AppLink
+                          href={waUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="mt-3 inline-flex items-center gap-2 rounded-lg bg-brand px-4 py-2.5 text-xs font-medium text-ivory hover:bg-brand-dark"
+                        >
+                          Gabung Grup WhatsApp Peserta Lolos
+                          <ExternalLink size={14} />
+                        </AppLink>
+                      )}
                     </div>
-                  ))
-                ) : (
-                  <Alert className="!text-xs">
-                    Jadwal interview akan tersedia setelah dipublikasikan panitia untuk akunmu.
-                  </Alert>
-                )}
-              </div>
-            )}
+                  )}
+                </div>
+              )
+            })()}
             <Button className="mt-7" onClick={close}>
               Kembali ke dashboard
             </Button>

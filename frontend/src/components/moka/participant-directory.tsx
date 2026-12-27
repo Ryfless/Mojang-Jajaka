@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { ChevronLeft, ChevronRight, LayoutGrid, List, Search, Users, X } from 'lucide-react'
 import type { Application } from '@/types/moka'
+import { FIELD_LIMITS, sanitizeSafeTextInput } from '@/lib/input-guards'
 import { statusLabels } from '@/lib/moka'
 import { filterParticipants, type DirectoryState } from '@/lib/participant-directory'
 import { Badge, Button, Empty, Input, Panel, Select, Text } from './ui'
@@ -129,7 +130,10 @@ export default function ParticipantDirectory({
               />
               <Input
                 value={state.search}
-                onChange={(e) => update({ search: e.target.value })}
+                maxLength={FIELD_LIMITS.SEARCH_MAX}
+                onChange={(e) =>
+                  update({ search: sanitizeSafeTextInput(e.target.value, FIELD_LIMITS.SEARCH_MAX) })
+                }
                 placeholder="Cari nama, email, atau ID pendaftaran..."
                 aria-label="Cari peserta"
                 className="!min-h-10 !bg-canvas/35 !py-2 !pl-10 !pr-9 !text-xs focus:!bg-paper"

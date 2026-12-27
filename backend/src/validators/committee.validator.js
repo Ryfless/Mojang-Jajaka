@@ -1,6 +1,11 @@
 // Validasi input query direktori peserta, tinjau dokumen, verifikasi fisik, dan keputusan administrasi.
-// Memakai: src/utils/httpError.js; dipakai oleh: src/controllers/committee.controller.js.
+// Memakai: src/utils/httpError.js, src/utils/inputGuard.js; dipakai oleh: src/controllers/committee.controller.js.
 const HttpError = require('../utils/httpError');
+const {
+  LIMITS,
+  INTEGER_STRING_REGEX,
+  detectUnsafeText,
+} = require('../utils/inputGuard');
 
 const VALID_GROUPS = ['all', 'accepted'];
 const VALID_CATEGORIES = ['Mojang', 'Jajaka'];
@@ -17,7 +22,14 @@ const validateDirectoryQuery = (query = {}) => {
   const category = str(query.category);
   const status = str(query.status);
   const review = str(query.review);
-  const search = str(query.search).slice(0, 150);
+  const search = str(query.search);
+
+  if (search.length > LIMITS.SEARCH_MAX) {
+    errors.search = `Kata kunci pencarian maksimal ${LIMITS.SEARCH_MAX} karakter`;
+  } else {
+    const unsafeSearch = detectUnsafeText(search, { multiline: false });
+    if (unsafeSearch) errors.search = `Kata kunci pencarian ${unsafeSearch}`;
+  }
 
   if (!VALID_GROUPS.includes(group)) errors.group = 'Parameter group harus all atau accepted';
   if (category && !VALID_CATEGORIES.includes(category)) errors.category = 'Kategori harus Mojang atau Jajaka';
@@ -26,15 +38,46 @@ const validateDirectoryQuery = (query = {}) => {
   }
   if (review && !VALID_REVIEWS.includes(review)) errors.review = 'Filter review harus reviewed atau unreviewed';
 
-  const page = query.page !== undefined ? Number.parseInt(query.page, 10) : 1;
-  const limit = query.limit !== undefined ? Number.parseInt(query.limit, 10) : 10;
-  if (!Number.isInteger(page) || page < 1) errors.page = 'Nomor halaman minimal 1';
-  if (!Number.isInteger(limit) || limit < 1 || limit > 100) errors.limit = 'Limit paginasi harus 1–100';
+  let page = 1;
+  if (query.page !== undefined) {
+    const rawPage = String(query.page).trim();
+    const parsedPage = Number(rawPage);
+    if (!INTEGER_STRING_REGEX.test(rawPage) || !Number.isInteger(parsedPage) || parsedPage < LIMITS.PAGE_MIN || parsedPage > LIMITS.PAGE_MAX) {
+      errors.page = `Nomor halaman harus ${LIMITS.PAGE_MIN}–${LIMITS.PAGE_MAX}`;
+    } else {
+      page = parsedPage;
+    }
+  }
+
+  let limit = 10;
+  if (query.limit !== undefined) {
+    const rawLimit = String(query.limit).trim();
+    const parsedLimit = Number(rawLimit);
+    if (!INTEGER_STRING_REGEX.test(rawLimit) || !Number.isInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 100) {
+      errors.limit = 'Limit paginasi harus 1–100';
+    } else {
+      limit = parsedLimit;
+    }
+  }
 
   if (Object.keys(errors).length) {
     throw new HttpError(400, 'Parameter filter direktori tidak valid', errors);
   }
   return { group, category, status, review, search, page, limit };
+};
+
+// Validasi catatan tinjauan dokumen atau keputusan agar sesuai batas 500 karakter & bebas injeksi.
+const checkOptionalNote = (rawNote) => {
+  const note = str(rawNote);
+  if (!note) return { note: null, error: null };
+  if (note.length > LIMITS.NOTE_MAX) {
+    return { note: null, error: `Catatan maksimal ${LIMITS.NOTE_MAX} karakter` };
+  }
+  const unsafe = detectUnsafeText(note, { multiline: true });
+  if (unsafe) {
+    return { note: null, error: `Catatan ${unsafe}` };
+  }
+  return { note, error: null };
 };
 
 // Validasi payload tinjau dokumen 1-klik (hanya menerima status 'received').
@@ -43,14 +86,16 @@ const validateReviewDocumentBody = (body = {}) => {
   if (status !== 'received') {
     throw new HttpError(400, 'Status pemeriksaan dokumen hanya mendukung nilai received.');
   }
-  const note = str(body.note).slice(0, 1000) || null;
+  const { note, error } = checkOptionalNote(body.note);
+  if (error) throw new HttpError(400, error, { note: error });
   return { status, note };
 };
 
 // Validasi payload pencatatan verifikasi dokumen fisik oleh panitia.
 const validatePhysicalVerifyBody = (body = {}) => {
   const verified = body.verified === undefined ? true : body.verified === true;
-  const note = str(body.note).slice(0, 1000) || null;
+  const { note, error } = checkOptionalNote(body.note);
+  if (error) throw new HttpError(400, error, { note: error });
   return { verified, note };
 };
 
@@ -58,8 +103,11 @@ const validatePhysicalVerifyBody = (body = {}) => {
 const validateDecisionBody = (body = {}) => {
   const status = str(body.status);
   const confirmRequirements = body.confirmRequirements === true;
-  const note = str(body.note).slice(0, 4000);
+  const { note, error: noteError } = checkOptionalNote(body.note);
 
+  if (noteError) {
+    throw new HttpError(400, noteError, { note: noteError });
+  }
   if (!['accepted', 'rejected'].includes(status)) {
     throw new HttpError(
       400,
@@ -80,7 +128,7 @@ const validateDecisionBody = (body = {}) => {
     );
   }
 
-  return { status, confirmRequirements, note: note || null };
+  return { status, confirmRequirements, note };
 };
 
 module.exports = {

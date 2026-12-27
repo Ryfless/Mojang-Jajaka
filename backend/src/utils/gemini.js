@@ -106,7 +106,7 @@ const answerFaqWithGemini = async ({ question, faqItems = [], contactPerson = nu
 
   const cpText = contactPerson
     ? `${contactPerson.name || 'Panitia MOKA'} (${contactPerson.info || 'kanal resmi panitia'})`
-    : 'Contact Person resmi panitia MOKA';
+    : 'Narahubung resmi panitia MOKA';
 
   const prompt = [
     'Anda adalah MOKA Assistant untuk portal pendaftaran Mojang Jajaka Kabupaten Bogor.',

@@ -5,6 +5,7 @@ import type {
   MokaSetting,
   ProfilePhoto,
   ReviewHistory,
+  TimelineItem,
 } from '@/types/moka'
 import type { Profile } from '@/lib/moka'
 
@@ -18,6 +19,7 @@ export type WorkspaceData = {
   serverTime?: string
   profilePhotos?: ProfilePhoto[]
   reviewHistory?: ReviewHistory[]
+  timelines?: TimelineItem[]
   selectionResultViewed?: boolean
 }
 

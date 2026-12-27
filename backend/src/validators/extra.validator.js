@@ -1,6 +1,13 @@
 // Validasi input untuk Laporan, Pengaturan Tema/Branding, MOKA Assistant FAQ, dan Retensi Data UU PDP.
-// Memakai: src/utils/httpError.js; dipakai oleh: src/controllers/extra.controller.js.
+// Memakai: src/utils/httpError.js, src/utils/inputGuard.js; dipakai oleh: src/controllers/extra.controller.js.
 const HttpError = require('../utils/httpError');
+const {
+  LIMITS,
+  INTEGER_STRING_REGEX,
+  PRESET_ID_REGEX,
+  YEAR_4_REGEX,
+  detectUnsafeText,
+} = require('../utils/inputGuard');
 
 const REPORT_STATUSES = ['all', 'draft', 'pending', 'accepted', 'rejected'];
 const HEX_REGEX = /^#[0-9a-fA-F]{6}$/;
@@ -56,14 +63,14 @@ const validateImageDataUri = (url, field) => {
   return null;
 };
 
-// Validasi pembaruan palet warna tema, preset, eventYear, dan registrationNote (FR-4.8.1 – FR-4.8.9).
+// Validasi pembaruan palet warna tema, preset, eventYear (4 digit 2024–2035), dan registrationNote.
 const validateThemeBody = (body = {}) => {
   const errors = {};
   const result = {};
 
   if (body.presetId !== undefined) {
     const presetId = str(body.presetId);
-    if (!presetId || presetId.length > 60) errors.presetId = 'presetId tidak valid';
+    if (!PRESET_ID_REGEX.test(presetId)) errors.presetId = 'presetId tidak valid';
     else result.presetId = presetId;
   }
 
@@ -90,14 +97,27 @@ const validateThemeBody = (body = {}) => {
 
   if (body.eventYear !== undefined) {
     const year = str(body.eventYear);
-    if (!year || year.length > 16) errors.eventYear = 'Tahun penyelenggaraan wajib 1–16 karakter';
-    else result.eventYear = year;
+    const numYear = Number(year);
+    if (
+      !YEAR_4_REGEX.test(year) ||
+      numYear < LIMITS.THEME_YEAR_MIN ||
+      numYear > LIMITS.THEME_YEAR_MAX
+    ) {
+      errors.eventYear = `Tahun penyelenggaraan harus 4 digit antara ${LIMITS.THEME_YEAR_MIN}–${LIMITS.THEME_YEAR_MAX}`;
+    } else {
+      result.eventYear = year;
+    }
   }
 
   if (body.registrationNote !== undefined) {
     const note = str(body.registrationNote);
-    if (note.length > 500) errors.registrationNote = 'Catatan periode maksimal 500 karakter';
-    else result.registrationNote = note;
+    if (note.length > LIMITS.THEME_NOTE_MAX) {
+      errors.registrationNote = `Catatan periode maksimal ${LIMITS.THEME_NOTE_MAX} karakter`;
+    } else {
+      const unsafeNote = detectUnsafeText(note, { multiline: true });
+      if (unsafeNote) errors.registrationNote = `Catatan periode ${unsafeNote}`;
+      else result.registrationNote = note;
+    }
   }
 
   if (Object.keys(errors).length) {
@@ -142,19 +162,39 @@ const validateBrandingFile = (kind, file) => {
   return file;
 };
 
-// Validasi teks pertanyaan ke chatbot MOKA Assistant (maks. 1000 karakter sesuai FR-4.7.1).
+// Validasi teks pertanyaan ke chatbot MOKA Assistant (maks. 250 karakter & bebas injeksi).
 const validateAssistantQuestion = (body = {}) => {
   const question = str(body.question);
   if (!question) throw new HttpError(400, 'Pertanyaan wajib diisi.');
-  if (question.length > 1000) throw new HttpError(400, 'Pertanyaan maksimal 1000 karakter.');
+  if (question.length > LIMITS.CHAT_MAX) {
+    throw new HttpError(400, `Pertanyaan maksimal ${LIMITS.CHAT_MAX} karakter.`);
+  }
+  const unsafe = detectUnsafeText(question, { multiline: false });
+  if (unsafe) {
+    throw new HttpError(400, `Pertanyaan ${unsafe}.`);
+  }
   return { question };
 };
 
 // Validasi parameter retensi/anonimisasi data pribadi pasca-periode seleksi (NFR-5.2.4).
 const validateRetentionBody = (body = {}) => {
-  const olderThanDays = body.olderThanDays !== undefined ? Number.parseInt(body.olderThanDays, 10) : 180;
-  if (!Number.isInteger(olderThanDays) || olderThanDays < 1 || olderThanDays > 3650) {
-    throw new HttpError(400, 'olderThanDays harus bilangan bulat antara 1–3650 hari.');
+  let olderThanDays = 180;
+  if (body.olderThanDays !== undefined && body.olderThanDays !== null && String(body.olderThanDays).trim() !== '') {
+    const rawDays = String(body.olderThanDays).trim();
+    const parsedDays = Number(rawDays);
+    if (
+      !INTEGER_STRING_REGEX.test(rawDays) ||
+      rawDays.length > 4 ||
+      !Number.isInteger(parsedDays) ||
+      parsedDays < LIMITS.RETENTION_MIN ||
+      parsedDays > LIMITS.RETENTION_MAX
+    ) {
+      throw new HttpError(
+        400,
+        `olderThanDays harus bilangan bulat antara ${LIMITS.RETENTION_MIN}–${LIMITS.RETENTION_MAX} hari.`,
+      );
+    }
+    olderThanDays = parsedDays;
   }
   const dryRun = body.dryRun === undefined ? true : body.dryRun === true;
   return { olderThanDays, dryRun };

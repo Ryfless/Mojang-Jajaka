@@ -30,15 +30,15 @@ const listInterviews = async (req, res) => {
 const createInterview = async (req, res) => {
   const data = sv.validateInterviewBody(req.body);
   const result = await scheduleService.createInterview(req.user.id, data);
-  res.status(201).json({ message: 'Jadwal interview berhasil dibuat.', ...result });
+  res.status(201).json({ message: 'Jadwal wawancara berhasil dibuat.', ...result });
 };
 
 // Perbarui atau batalkan jadwal interview yang sudah ada.
 const updateInterview = async (req, res) => {
-  const id = validateUuidParam(req.params.id, 'ID jadwal interview');
+  const id = validateUuidParam(req.params.id, 'ID jadwal wawancara');
   const data = sv.validateInterviewBody(req.body);
   const result = await scheduleService.updateInterview(id, data);
-  res.status(200).json({ message: 'Jadwal interview berhasil diperbarui.', ...result });
+  res.status(200).json({ message: 'Jadwal wawancara berhasil diperbarui.', ...result });
 };
 
 // Kembalikan seluruh item timeline (termasuk draft) untuk CMS Panitia.
@@ -50,22 +50,22 @@ const listCommitteeTimelines = async (req, res) => {
 const createTimeline = async (req, res) => {
   const data = sv.validateTimelineBody(req.body);
   const result = await scheduleService.createTimeline(req.user.id, data);
-  res.status(201).json({ message: 'Item timeline berhasil ditambahkan.', ...result });
+  res.status(201).json({ message: 'Tahapan kegiatan berhasil ditambahkan.', ...result });
 };
 
 // Perbarui item timeline yang sudah ada.
 const updateTimeline = async (req, res) => {
-  const id = validateUuidParam(req.params.id, 'ID timeline');
+  const id = validateUuidParam(req.params.id, 'ID tahapan kegiatan');
   const data = sv.validateTimelineBody(req.body);
   const result = await scheduleService.updateTimeline(id, data);
-  res.status(200).json({ message: 'Item timeline berhasil diperbarui.', ...result });
+  res.status(200).json({ message: 'Tahapan kegiatan berhasil diperbarui.', ...result });
 };
 
 // Hapus item timeline pendaftaran.
 const deleteTimeline = async (req, res) => {
-  const id = validateUuidParam(req.params.id, 'ID timeline');
+  const id = validateUuidParam(req.params.id, 'ID tahapan kegiatan');
   const result = await scheduleService.deleteTimeline(id);
-  res.status(200).json({ message: 'Item timeline berhasil dihapus.', ...result });
+  res.status(200).json({ message: 'Tahapan kegiatan berhasil dihapus.', ...result });
 };
 
 // Publikasikan pengumuman dan kirim notifikasi email otomatis ke peserta terkait.
