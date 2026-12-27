@@ -38,11 +38,76 @@ const register = async (req, res) => {
   });
 };
 
-// Tangani verifikasi email melalui query token direct link.
+// Deteksi apakah request berasal dari klik browser pada link email (HTML) atau klien API (JSON/Swagger).
+const wantsHtmlResponse = (req) => {
+  const accept = String(req.headers.accept || '').toLowerCase();
+  return accept.includes('text/html') && !accept.includes('application/json');
+};
+
+const escapeHtmlText = (s) =>
+  String(s ?? '').replace(
+    /[&<>"']/g,
+    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
+  );
+
+// Render halaman konfirmasi verifikasi email bergaya MOKA dengan tombol menuju frontend portal.
+const renderVerifyEmailHtml = ({ ok, title, message, frontendUrl }) => {
+  const safeTitle = escapeHtmlText(title);
+  const safeMessage = escapeHtmlText(message);
+  const safeUrl = escapeHtmlText(frontendUrl);
+  const accentBg = ok ? '#e7f4ec' : '#fce9e8';
+  const accentText = ok ? '#1b5e38' : '#8c1d18';
+  const statusLabel = ok ? 'Verifikasi Berhasil' : 'Verifikasi Gagal';
+
+  return `<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${safeTitle} | MOKA Kabupaten Bogor</title>
+</head>
+<body style="margin:0;padding:24px;min-height:100vh;box-sizing:border-box;display:flex;align-items:center;justify-content:center;background:#f7f1ea;color:#231815;font-family:'Segoe UI',Arial,sans-serif;">
+  <main style="width:100%;max-width:460px;background:#fffdfb;border:1px solid #dfd1c2;border-radius:12px;padding:32px 28px;text-align:center;box-shadow:0 4px 16px rgba(35,24,21,0.06);">
+    <span style="display:inline-block;padding:4px 12px;border-radius:999px;background:${accentBg};color:${accentText};font-size:12px;font-weight:700;margin-bottom:16px;">${statusLabel}</span>
+    <h1 style="margin:0 0 12px;font-size:22px;color:#541a1a;">${safeTitle}</h1>
+    <p style="margin:0 0 28px;font-size:14px;line-height:1.6;color:#5c4c42;">${safeMessage}</p>
+    <a href="${safeUrl}" style="display:inline-block;background:#810b38;color:#ffffff;text-decoration:none;font-weight:600;font-size:14px;padding:12px 24px;border-radius:8px;">Masuk ke Portal MOKA</a>
+    <p style="margin:24px 0 0;font-size:12px;color:#7c6b60;">Mojang Jajaka Kabupaten Bogor</p>
+  </main>
+</body>
+</html>`;
+};
+
+// Tangani verifikasi email melalui query token direct link (HTML untuk browser, JSON untuk API/Swagger).
 const verifyEmail = async (req, res) => {
-  const input = v.validateVerifyEmailToken(req.query);
-  const user = await authService.verifyEmail(input);
-  res.status(200).json({ message: 'Email berhasil diverifikasi. Akun Anda siap digunakan untuk login.', user });
+  if (!wantsHtmlResponse(req)) {
+    const input = v.validateVerifyEmailToken(req.query);
+    const user = await authService.verifyEmail(input);
+    return res.status(200).json({ message: 'Email berhasil diverifikasi. Akun Anda siap digunakan untuk login.', user });
+  }
+
+  try {
+    const input = v.validateVerifyEmailToken(req.query);
+    await authService.verifyEmail(input);
+    return res.status(200).type('html').send(
+      renderVerifyEmailHtml({
+        ok: true,
+        title: 'Email Berhasil Diverifikasi',
+        message: 'Akun MOKA Anda kini telah aktif dan siap digunakan untuk login ke portal pendaftaran.',
+        frontendUrl: env.frontendUrl,
+      }),
+    );
+  } catch (err) {
+    const status = Number(err.statusCode || err.status) || 400;
+    return res.status(status).type('html').send(
+      renderVerifyEmailHtml({
+        ok: false,
+        title: 'Verifikasi Email Tidak Berhasil',
+        message: err.message || 'Tautan verifikasi tidak valid, sudah pernah digunakan, atau telah kedaluwarsa.',
+        frontendUrl: env.frontendUrl,
+      }),
+    );
+  }
 };
 
 // Tangani permintaan kirim ulang link verifikasi setelah lolos reCAPTCHA.

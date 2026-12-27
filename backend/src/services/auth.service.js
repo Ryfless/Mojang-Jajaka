@@ -53,6 +53,7 @@ const checkRegistrationOpen = async () => {
 
 /** Batalkan token lama, buat token baru, lalu kirim direct link verifikasi. */
 const issueVerificationLink = async (user) => {
+  const tokenId = crypto.randomUUID();
   const rawToken = generateToken(32);
   await db.withTransaction(async (client) => {
     await client.query(
@@ -62,7 +63,7 @@ const issueVerificationLink = async (user) => {
     await client.query(
       `INSERT INTO email_verification_tokens (id, user_id, token_hash, expires_at, created_at)
        VALUES ($1, $2, $3, NOW() + make_interval(mins => $4), NOW())`,
-      [crypto.randomUUID(), user.id, sha256(rawToken), env.emailVerificationExpiresMinutes],
+      [tokenId, user.id, sha256(rawToken), env.emailVerificationExpiresMinutes],
     );
   });
 
@@ -72,6 +73,7 @@ const issueVerificationLink = async (user) => {
     name: user.name,
     link,
     expiresMinutes: env.emailVerificationExpiresMinutes,
+    idempotencyKey: `verify-email/${tokenId}`,
   });
 };
 
@@ -207,6 +209,7 @@ const forgotPassword = async ({ email }) => {
     }
   }
 
+  const otpId = crypto.randomUUID();
   const otp = generateOtp();
   await db.withTransaction(async (client) => {
     await client.query('UPDATE password_reset_otps SET used_at = NOW() WHERE user_id = $1 AND used_at IS NULL', [
@@ -215,11 +218,17 @@ const forgotPassword = async ({ email }) => {
     await client.query(
       `INSERT INTO password_reset_otps (id, user_id, otp_hash, attempts, expires_at, created_at)
        VALUES ($1, $2, $3, 0, NOW() + make_interval(mins => $4), NOW())`,
-      [crypto.randomUUID(), user.id, hashOtp(otp), env.otpExpiresMinutes],
+      [otpId, user.id, hashOtp(otp), env.otpExpiresMinutes],
     );
   });
 
-  await sendOtpEmail({ to: user.email, name: user.name, otp, expiresMinutes: env.otpExpiresMinutes });
+  await sendOtpEmail({
+    to: user.email,
+    name: user.name,
+    otp,
+    expiresMinutes: env.otpExpiresMinutes,
+    idempotencyKey: `reset-otp/${otpId}`,
+  });
 };
 
 /** Ambil OTP aktif terbaru milik user (terkunci FOR UPDATE di dalam transaksi). */

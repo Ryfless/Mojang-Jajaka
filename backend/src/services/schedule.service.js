@@ -7,7 +7,7 @@ const env = require('../config/env');
 const HttpError = require('../utils/httpError');
 const { getSystemSettings, isRegistrationClosed, isSelectionOpen } = require('../utils/policy');
 const { mapInterview, mapSettings, mapTimeline } = require('../utils/mokaMapper');
-const { sendAnnouncementEmail } = require('../utils/mailer');
+const { sendAnnouncementBatch } = require('../utils/mailer');
 
 // Format waktu menjadi string ISO 8601 dengan zona waktu Indonesia Barat (+07:00).
 const formatWibString = (date = new Date()) => {
@@ -117,7 +117,7 @@ const updateInterview = async (interviewId, data) => {
       interviewId,
     ],
   );
-  if (!rows[0]) throw new HttpError(404, 'Jadwal interview tidak ditemukan.');
+  if (!rows[0]) throw new HttpError(404, 'Jadwal wawancara tidak ditemukan.');
   return { interview: mapInterview(rows[0]) };
 };
 
@@ -160,14 +160,14 @@ const updateTimeline = async (timelineId, data) => {
      RETURNING *`,
     [data.title, data.description, data.startDate, data.endDate, data.sortOrder, data.isPublished, timelineId],
   );
-  if (!rows[0]) throw new HttpError(404, 'Item timeline tidak ditemukan.');
+  if (!rows[0]) throw new HttpError(404, 'Tahapan kegiatan tidak ditemukan.');
   return { timeline: mapTimeline(rows[0]) };
 };
 
 // Hapus item timeline berdasarkan ID.
 const deleteTimeline = async (timelineId) => {
   const { rows } = await db.query('DELETE FROM timelines WHERE id = $1 RETURNING id', [timelineId]);
-  if (!rows[0]) throw new HttpError(404, 'Item timeline tidak ditemukan.');
+  if (!rows[0]) throw new HttpError(404, 'Tahapan kegiatan tidak ditemukan.');
   return { deletedId: rows[0].id };
 };
 
@@ -203,20 +203,13 @@ const publishAnnouncement = async (actorId, { title, message, targetStatus, publ
     [targetStatuses],
   );
 
-  const results = await Promise.allSettled(
-    recipients.map((r) =>
-      sendAnnouncementEmail({
-        to: r.email,
-        name: r.name,
-        title,
-        message,
-        portalUrl: env.appBaseUrl,
-      }),
-    ),
-  );
-
-  const sentCount = results.filter((r) => r.status === 'fulfilled').length;
-  const failedCount = results.length - sentCount;
+  const batchId = crypto.randomUUID();
+  const { sentCount, failedCount } = await sendAnnouncementBatch(recipients, {
+    title,
+    message,
+    portalUrl: env.frontendUrl,
+    batchId,
+  });
 
   return {
     publishedAt: settingRows[0]?.announcements_published_at || new Date().toISOString(),
