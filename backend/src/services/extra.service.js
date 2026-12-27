@@ -5,11 +5,8 @@ const crypto = require('crypto');
 const db = require('../config/db');
 const HttpError = require('../utils/httpError');
 const storage = require('../utils/storage');
-const {
-  isGeminiEnabled,
-  summarizeCandidateWithGemini,
-  answerFaqWithGemini,
-} = require('../utils/gemini');
+const { askMokaAssistant } = require('./assistantLlm.service');
+const { summarizeCandidateWithUnifiedLlm } = require('./atsLlm.service');
 const { getSystemSettings } = require('../utils/policy');
 const { mapSettings } = require('../utils/mokaMapper');
 const { DEFAULT_THEME, THEME_PRESETS, resolveTheme, computeAgeYears } = require('../constants/moka.constants');
@@ -157,35 +154,38 @@ const getParticipantAtsSummary = async (applicationId, { forceRegenerate = false
   let provider = 'fallback-template';
   let model = null;
 
-  if (isGeminiEnabled()) {
-    try {
-      let cvFile = null;
-      if (cvDoc?.storage_path) {
+  try {
+    const aiResult = await summarizeCandidateWithUnifiedLlm({
+      application: app,
+      loadCvFile: async () => {
+        if (!cvDoc?.storage_path) return null;
         const buffer = await storage.readObjectBuffer({
           bucket: cvDoc.storage_bucket,
           storagePath: cvDoc.storage_path,
         });
-        if (buffer) cvFile = { buffer, mimeType: cvDoc.mime_type };
-      }
-      const aiResult = await summarizeCandidateWithGemini({ application: app, cvFile });
+        return buffer ? { buffer, mimeType: cvDoc.mime_type } : null;
+      },
+    });
+    if (aiResult) {
       generated = {
         summaryText: aiResult.summaryText,
         highlights: aiResult.highlights,
         sourceMetadata: {
-          provider: 'gemini',
+          provider: aiResult.provider,
           model: aiResult.model,
-          cvAttached: Boolean(cvFile),
+          cvAttached: Boolean(aiResult.cvAttached),
+          cvMode: aiResult.cvMode,
           cvDocumentId: cvDoc ? cvDoc.id : null,
           cvFilename: cvDoc ? cvDoc.original_name || cvDoc.filename : null,
           documentCount: docRows.length,
         },
       };
       isSimulation = false;
-      provider = 'gemini';
+      provider = aiResult.provider;
       model = aiResult.model;
-    } catch (err) {
-      console.error('[ats] Fallback dari Gemini ke ringkasan biodata:', err.message);
     }
+  } catch (err) {
+    console.error('[ats] Fallback dari LLM dashboard ke ringkasan biodata:', err.message);
   }
 
   if (!generated) {
@@ -247,7 +247,7 @@ const answerFaqQuestion = (question, faqItems = [], contactPerson = null) => {
       outOfScope: true,
       faqId: null,
       answer:
-        'Maaf, MOKA Assistant tidak dapat menjawab pertanyaan status pribadi atau keputusan kelulusan. Silakan pantau melalui Dashboard Peserta atau hubungi Contact Person resmi panitia.',
+        'Maaf, MOKA Assistant tidak dapat menjawab pertanyaan status pribadi atau keputusan kelulusan. Silakan pantau melalui Dashboard Peserta atau hubungi narahubung resmi panitia.',
       contactPerson,
     };
   }
@@ -291,7 +291,7 @@ const answerFaqQuestion = (question, faqItems = [], contactPerson = null) => {
     outOfScope: false,
     faqId: null,
     answer:
-      'Informasi tersebut belum tersedia dalam ketentuan FAQ resmi yang saya miliki. Silakan konfirmasikan langsung kepada Contact Person panitia.',
+      'Informasi tersebut belum tersedia dalam ketentuan FAQ resmi yang saya miliki. Silakan konfirmasikan langsung kepada narahubung panitia.',
     contactPerson,
   };
 };
@@ -319,48 +319,9 @@ const getPublicFaq = async () => {
   };
 };
 
-// Jawab pertanyaan pengguna (1: guardrail status pribadi, 2: Gemini grounded FAQ, 3: fallback keyword lokal).
-const askAssistant = async (question) => {
-  const [faqRes, settings] = await Promise.all([
-    db.query('SELECT id, question, keywords, answer FROM faq_items WHERE is_active = TRUE ORDER BY sort_order ASC'),
-    getSystemSettings(),
-  ]);
-  const contactPerson = {
-    name: settings.contact_person_name || 'Sekretariat Panitia MOKA Kabupaten Bogor',
-    info: settings.contact_person_info || 'Hubungi kanal resmi panitia jika memerlukan bantuan lanjutan.',
-  };
-
-  if (PERSONAL_STATUS_REGEX.test(String(question || '').trim())) {
-    return {
-      ...answerFaqQuestion(question, faqRes.rows, contactPerson),
-      provider: 'policy-guardrail',
-      model: null,
-    };
-  }
-
-  if (isGeminiEnabled()) {
-    try {
-      const ai = await answerFaqWithGemini({ question, faqItems: faqRes.rows, contactPerson });
-      return {
-        matched: ai.matched,
-        outOfScope: false,
-        faqId: null,
-        answer: ai.answer,
-        contactPerson,
-        provider: 'gemini',
-        model: ai.model,
-      };
-    } catch (err) {
-      console.error('[assistant] Fallback dari Gemini ke FAQ lokal:', err.message);
-    }
-  }
-
-  return {
-    ...answerFaqQuestion(question, faqRes.rows, contactPerson),
-    provider: 'local-faq',
-    model: null,
-  };
-};
+// Jawab pertanyaan pengguna via orkestrator LLM & RAG dinamis (kontrak publik tetap identik dengan frontend).
+const askAssistant = async (question) =>
+  askMokaAssistant(question, { source: 'public', bypassCache: false, includeDebug: false });
 
 // Jalankan retensi/anonimisasi data pribadi peserta pasca-periode seleksi (UU PDP, default >= 180 hari).
 const runDataRetention = async ({ olderThanDays = 180, dryRun = true }) => {

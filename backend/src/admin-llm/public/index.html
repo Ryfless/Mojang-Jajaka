@@ -1,0 +1,633 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Kontrol LLM & RAG Chatbot | MOKA Kabupaten Bogor</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <!-- Layar Login Khusus Admin LLM -->
+  <main id="login-view" class="login-shell" hidden>
+    <section class="login-card" aria-labelledby="login-title">
+      <div class="login-brand">
+        <span class="brand-mark" aria-hidden="true">M</span>
+        <div>
+          <h1 id="login-title">Kontrol LLM &amp; RAG MOKA</h1>
+          <p class="muted">Konsol administrasi chatbot pada port backend terpisah.</p>
+        </div>
+      </div>
+
+      <div id="login-env-warning" class="notice notice-warn" role="alert" hidden>
+        <strong>LLM_ADMIN_PASSWORD belum diisi.</strong> Tambahkan variabel tersebut di <code>backend/.env</code> lalu restart server.
+      </div>
+
+      <form id="login-form" class="stack-md" autocomplete="off">
+        <label class="field">
+          <span>Password Admin</span>
+          <input id="login-password" type="password" placeholder="Masukkan password dari .env" required autocomplete="current-password">
+        </label>
+        <div id="login-error" class="notice notice-error" role="alert" hidden></div>
+        <button id="login-submit" type="submit" class="btn btn-primary btn-block">Masuk ke Dashboard</button>
+      </form>
+
+      <p class="login-footnote">
+        Satu konfigurasi LLM terpadu untuk <strong>Chatbot MOKA (dengan RAG)</strong> dan <strong>AI CV Summary Panitia (tanpa RAG)</strong>.
+      </p>
+    </section>
+  </main>
+
+  <!-- Shell Dashboard Utama -->
+  <div id="app-view" class="app-shell" hidden>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="topbar-identity">
+          <span class="brand-mark" aria-hidden="true">M</span>
+          <div>
+            <h1 class="topbar-title">Kontrol LLM &amp; RAG Chatbot</h1>
+            <p id="topbar-meta" class="topbar-meta">Memuat status konfigurasi...</p>
+          </div>
+        </div>
+
+        <div class="topbar-actions">
+          <span id="active-model-status" class="status-pill">Memuat model</span>
+          <button id="btn-logout" type="button" class="btn btn-ghost">Keluar</button>
+        </div>
+      </div>
+
+      <nav class="tab-bar" aria-label="Navigasi konfigurasi LLM">
+        <button type="button" class="tab-btn active" data-tab="model">Model &amp; Provider</button>
+        <button type="button" class="tab-btn" data-tab="rag">RAG Knowledge Base</button>
+        <button type="button" class="tab-btn" data-tab="options">Opsi Cerdas &amp; Efisiensi</button>
+        <button type="button" class="tab-btn" data-tab="playground">Playground &amp; Inspektor</button>
+        <button type="button" class="tab-btn" data-tab="monitoring">Monitoring</button>
+      </nav>
+    </header>
+
+    <main class="workspace">
+      <div id="global-toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+      <!-- TAB 1: MODEL & PROVIDER -->
+      <section id="tab-model" class="tab-panel active" aria-labelledby="heading-model">
+        <div class="panel-intro">
+          <div>
+            <h2 id="heading-model">Konfigurasi Model &amp; Provider Chatbot</h2>
+            <p class="muted">Hubungkan endpoint OpenAI-compatible (seperti 9Router, OpenRouter, Groq, Ollama) atau Google Gemini Native. Daftar model dapat ditarik otomatis dari provider.</p>
+          </div>
+          <div class="isolation-box">
+            <strong>Cakupan LLM Terpadu</strong>
+            <span id="ats-isolation-text">Satu koneksi LLM ini melayani Chatbot MOKA (dengan RAG) dan AI CV Summary panitia (tanpa RAG).</span>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3>Preset Provider Cepat</h3>
+            <span class="muted">Klik untuk mengisi Base URL dan tipe provider secara otomatis</span>
+          </div>
+          <div id="preset-grid" class="preset-grid"></div>
+        </div>
+
+        <form id="model-config-form" class="card stack-lg">
+          <div class="grid-2">
+            <label class="field">
+              <span>Tipe Provider</span>
+              <select id="primary-provider-type">
+                <option value="openai_compatible">OpenAI-Compatible / Router (9Router, OpenRouter, Groq, Ollama)</option>
+                <option value="gemini">Google Gemini Native</option>
+              </select>
+            </label>
+
+            <label class="field" id="primary-base-url-wrap">
+              <span>Base URL Endpoint</span>
+              <input id="primary-base-url" type="url" placeholder="http://localhost:20128/v1">
+              <small class="help">Untuk 9Router lokal biasanya <code>http://localhost:20128/v1</code>.</small>
+            </label>
+          </div>
+
+          <div class="field">
+            <div class="field-label-row">
+              <span>API Key Provider</span>
+              <span id="primary-key-status" class="key-badge">Belum tersimpan</span>
+            </div>
+            <div class="input-action-row">
+              <input id="primary-api-key" type="password" placeholder="Masukkan API key baru (kosongkan untuk mempertahankan key tersimpan)" autocomplete="new-password">
+              <button id="toggle-primary-key" type="button" class="btn btn-secondary">Tampilkan</button>
+              <button id="clear-primary-key" type="button" class="btn btn-ghost-danger" hidden>Hapus Key</button>
+            </div>
+            <small class="help">API key dienkripsi dengan AES-256-GCM sebelum disimpan ke PostgreSQL.</small>
+          </div>
+
+          <div class="divider"></div>
+
+          <div class="stack-md">
+            <div class="section-row">
+              <div>
+                <h3>Pemilihan Model Otomatis</h3>
+                <p class="muted">Tarik daftar model langsung dari endpoint <code>/models</code> milik provider aktif.</p>
+              </div>
+              <button id="btn-discover-primary" type="button" class="btn btn-secondary">Ambil Daftar Model</button>
+            </div>
+
+            <div id="primary-discover-msg" class="notice" hidden></div>
+
+            <div class="grid-2">
+              <label class="field">
+                <span>Filter Pencarian Model</span>
+                <input id="primary-model-filter" type="search" placeholder="Ketik untuk memfilter nama model...">
+              </label>
+
+              <label class="field">
+                <span>Pilih dari Daftar Model</span>
+                <select id="primary-model-select">
+                  <option value="">Belum ada daftar model yang ditarik</option>
+                </select>
+              </label>
+            </div>
+
+            <label class="field">
+              <span>Model Aktif (ID Model Final)</span>
+              <input id="primary-selected-model" type="text" placeholder="Pilih dari dropdown di atas atau ketik ID model manual">
+              <small class="help">Chatbot dan AI CV Summary hanya menggunakan model &amp; API key dari dashboard ini (tidak mengambil LLM dari <code>.env</code>).</small>
+            </label>
+          </div>
+
+          <div class="divider"></div>
+
+          <div class="stack-md">
+            <label class="toggle-row">
+              <div>
+                <strong>Aktifkan AI CV Summary dengan LLM Ini (Tanpa RAG)</strong>
+                <p class="muted">Jika aktif, ringkasan CV peserta di panel panitia memakai koneksi LLM ini (PDF diekstrak teksnya, gambar CV dikirim vision bila didukung). Knowledge Base RAG tidak digunakan pada CV Summary. Jika dimatikan, langsung memakai ringkasan biodata lokal (0 token).</p>
+              </div>
+              <input id="ats-enabled" type="checkbox" class="toggle-input">
+            </label>
+
+            <label class="field" id="ats-model-override-wrap">
+              <span>ID Model Khusus CV Summary (Opsional)</span>
+              <input id="ats-model-override" type="text" list="discovered-models-datalist" placeholder="Kosongkan untuk memakai model yang sama persis dengan Chatbot">
+              <datalist id="discovered-models-datalist"></datalist>
+              <small class="help">Memakai Provider, Base URL, dan API Key yang sama. Aturan wajib tanpa skor/ranking tetap dikunci oleh sistem.</small>
+            </label>
+          </div>
+
+          <div class="form-footer">
+            <button id="btn-test-primary" type="button" class="btn btn-secondary">Tes Koneksi Model</button>
+            <button id="btn-save-model" type="submit" class="btn btn-primary">Simpan Konfigurasi Model</button>
+          </div>
+
+          <div id="primary-test-result" class="notice" hidden></div>
+        </form>
+      </section>
+
+      <!-- TAB 2: RAG KNOWLEDGE BASE -->
+      <section id="tab-rag" class="tab-panel" aria-labelledby="heading-rag">
+        <div class="panel-intro">
+          <div>
+            <h2 id="heading-rag">RAG Knowledge Base</h2>
+            <p class="muted">Unggah dokumen PDF resmi atau tambahkan catatan teks sebagai sumber pengetahuan <strong>khusus Chatbot MOKA</strong> (tidak disuntikkan ke AI CV Summary). Default memakai PostgreSQL Full-Text Search (tanpa biaya API embedding).</p>
+          </div>
+          <div class="inline-actions">
+            <button id="btn-refresh-rag" type="button" class="btn btn-secondary">Muat Ulang</button>
+            <button id="btn-reindex-all" type="button" class="btn btn-secondary">Re-index Semua</button>
+          </div>
+        </div>
+
+        <div class="rag-summary-strip" id="rag-totals">
+          <div class="metric-inline"><span>Total Dokumen</span><strong id="rag-total-docs">0</strong></div>
+          <div class="metric-inline"><span>Dokumen Aktif</span><strong id="rag-active-docs">0</strong></div>
+          <div class="metric-inline"><span>Total Chunks</span><strong id="rag-total-chunks">0</strong></div>
+          <div class="metric-inline"><span>Chunks Ter-embedding</span><strong id="rag-embedded-chunks">0</strong></div>
+        </div>
+
+        <div class="grid-rag-forms">
+          <form id="pdf-upload-form" class="card stack-md">
+            <div class="card-head">
+              <h3>Unggah File PDF</h3>
+              <span id="pdf-size-limit" class="muted">Maks 15 MB</span>
+            </div>
+
+            <label class="field">
+              <span>Judul Dokumen (opsional)</span>
+              <input id="pdf-title-input" type="text" placeholder="Contoh: Buku Panduan MOKA 2026" maxlength="200">
+            </label>
+
+            <label id="pdf-dropzone" class="dropzone" for="pdf-file-input">
+              <input id="pdf-file-input" type="file" accept="application/pdf,.pdf" class="sr-only">
+              <strong id="pdf-drop-title">Pilih file PDF atau tarik ke area ini</strong>
+              <span id="pdf-drop-sub" class="muted">Hanya file PDF berbasis teks. PDF hasil scan akan diberi peringatan otomatis.</span>
+            </label>
+
+            <div id="pdf-upload-msg" class="notice" hidden></div>
+            <button id="btn-upload-pdf" type="submit" class="btn btn-primary" disabled>Unggah &amp; Indeks PDF</button>
+          </form>
+
+          <form id="text-ingest-form" class="card stack-md">
+            <div class="card-head">
+              <h3>Tambah Teks / Markdown Manual (Opsional)</h3>
+              <span class="muted">Untuk catatan tambahan cepat</span>
+            </div>
+
+            <div class="grid-2">
+              <label class="field">
+                <span>Judul Knowledge</span>
+                <input id="text-title-input" type="text" placeholder="Contoh: Jadwal Technical Meeting" maxlength="200" required>
+              </label>
+              <label class="field">
+                <span>Format</span>
+                <select id="text-source-type">
+                  <option value="text">Teks Biasa</option>
+                  <option value="markdown">Markdown</option>
+                </select>
+              </label>
+            </div>
+
+            <label class="field">
+              <span>Isi Materi</span>
+              <textarea id="text-content-input" rows="5" placeholder="Tempel pengumuman resmi, aturan tambahan, atau rangkuman panduan di sini..." required></textarea>
+            </label>
+
+            <div id="text-ingest-msg" class="notice" hidden></div>
+            <button id="btn-ingest-text" type="submit" class="btn btn-secondary">Simpan ke Knowledge Base</button>
+          </form>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3>Daftar Dokumen Terindeks</h3>
+            <span class="muted">Perubahan status aktif langsung menginvalidasi cache lama</span>
+          </div>
+
+          <div id="rag-loading" class="state-box" hidden>Memuat daftar dokumen RAG...</div>
+          <div id="rag-error" class="notice notice-error" hidden></div>
+          <div id="rag-empty" class="state-box" hidden>
+            Belum ada dokumen pada Knowledge Base. Unggah file PDF panduan atau tambahkan teks manual di atas agar chatbot memiliki referensi tambahan di luar FAQ.
+          </div>
+
+          <div class="table-wrap" id="rag-table-wrap" hidden>
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Judul Dokumen</th>
+                  <th>Tipe</th>
+                  <th>Halaman</th>
+                  <th>Chunks</th>
+                  <th>Ukuran</th>
+                  <th>Status</th>
+                  <th class="align-right">Aksi</th>
+                </tr>
+              </thead>
+              <tbody id="rag-table-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: OPSI CERDAS & EFISIENSI -->
+      <section id="tab-options" class="tab-panel" aria-labelledby="heading-options">
+        <div class="panel-intro">
+          <div>
+            <h2 id="heading-options">Opsi Cerdas &amp; Efisiensi (Opsional)</h2>
+            <p class="muted">Aktifkan hanya fitur yang dibutuhkan untuk menjaga konsumsi token, latency, dan biaya tetap hemat.</p>
+          </div>
+        </div>
+
+        <form id="options-form" class="stack-lg">
+          <div class="card stack-md">
+            <h3>Konteks &amp; Penghematan Token</h3>
+
+            <label class="toggle-row">
+              <div>
+                <strong>Response Cache Otomatis</strong>
+                <p class="muted">Pertanyaan yang sama dijawab instan dari cache database (0 token) dan otomatis di-reset saat config atau dokumen RAG berubah.</p>
+              </div>
+              <input id="opt-cache-enabled" type="checkbox" class="toggle-input">
+            </label>
+
+            <div class="inline-setting">
+              <label class="field field-compact">
+                <span>Durasi Cache / TTL (detik)</span>
+                <input id="opt-cache-ttl" type="number" min="60" max="604800" step="60">
+              </label>
+              <button id="btn-clear-cache" type="button" class="btn btn-secondary">Bersihkan Cache Sekarang</button>
+            </div>
+
+            <div class="divider"></div>
+
+            <label class="toggle-row">
+              <div>
+                <strong>Gunakan Knowledge Base RAG (PDF &amp; Teks)</strong>
+                <p class="muted">Ambil potongan dokumen paling relevan untuk disuntikkan sebagai konteks chatbot.</p>
+              </div>
+              <input id="opt-rag-enabled" type="checkbox" class="toggle-input">
+            </label>
+
+            <label class="toggle-row">
+              <div>
+                <strong>Gabungkan FAQ Existing MOKA</strong>
+                <p class="muted">Sertakan daftar FAQ resmi dari database MOKA bersamaan dengan hasil RAG.</p>
+              </div>
+              <input id="opt-use-faq" type="checkbox" class="toggle-input">
+            </label>
+          </div>
+
+          <div class="card stack-md">
+            <h3>System Prompt &amp; Parameter Inferensi</h3>
+            <label class="field">
+              <span>System Prompt Chatbot</span>
+              <textarea id="opt-system-prompt" rows="4" maxlength="6000"></textarea>
+              <small class="help">Aturan anti-halusinasi dan format JSON ditambahkan otomatis oleh sistem di belakang prompt ini.</small>
+            </label>
+
+            <div class="grid-3">
+              <label class="field">
+                <span>Temperature (0 - 2)</span>
+                <input id="opt-temperature" type="number" min="0" max="2" step="0.05">
+              </label>
+              <label class="field">
+                <span>Max Tokens (64 - 4096)</span>
+                <input id="opt-max-tokens" type="number" min="64" max="4096" step="32">
+              </label>
+              <label class="field">
+                <span>Timeout Request (ms)</span>
+                <input id="opt-timeout-ms" type="number" min="3000" max="60000" step="1000">
+              </label>
+            </div>
+          </div>
+
+          <div class="card stack-md">
+            <h3>Guardrail Kebijakan</h3>
+            <label class="toggle-row">
+              <div>
+                <strong>Blokir Pertanyaan Status Kelulusan Pribadi</strong>
+                <p class="muted">Menolak pertanyaan pribadi sebelum memanggil LLM sehingga lebih aman dan hemat token.</p>
+              </div>
+              <input id="opt-guardrail-enabled" type="checkbox" class="toggle-input">
+            </label>
+
+            <label class="field">
+              <span>Kata / Frasa Terlarang Tambahan (opsional, satu per baris)</span>
+              <textarea id="opt-blocked-patterns" rows="3" placeholder="contoh:&#10;bocoran soal&#10;orang dalam"></textarea>
+            </label>
+          </div>
+
+          <div class="card stack-md">
+            <h3>Fallback Chain Otomatis</h3>
+            <label class="toggle-row">
+              <div>
+                <strong>Aktifkan Model LLM Cadangan</strong>
+                <p class="muted">Jika model utama timeout atau gagal, otomatis beralih ke model cadangan.</p>
+              </div>
+              <input id="opt-fallback-enabled" type="checkbox" class="toggle-input">
+            </label>
+
+            <div class="grid-2">
+              <label class="field">
+                <span>Provider Cadangan</span>
+                <select id="opt-fb-provider">
+                  <option value="none">Tidak memakai LLM cadangan</option>
+                  <option value="gemini">Google Gemini Native (memakai API Key Cadangan di bawah)</option>
+                  <option value="openai_compatible">OpenAI-Compatible / Router lain</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Model Cadangan</span>
+                <input id="opt-fb-model" type="text" placeholder="Contoh: gemini-2.5-flash-lite">
+              </label>
+            </div>
+
+            <div id="fb-openai-fields" class="grid-2" hidden>
+              <label class="field">
+                <span>Base URL Cadangan</span>
+                <input id="opt-fb-base-url" type="url" placeholder="https://openrouter.ai/api/v1">
+              </label>
+              <label class="field">
+                <div class="field-label-row">
+                  <span>API Key Cadangan</span>
+                  <span id="fb-key-status" class="key-badge">Opsional</span>
+                </div>
+                <input id="opt-fb-api-key" type="password" placeholder="Kosongkan untuk mempertahankan key tersimpan" autocomplete="new-password">
+              </label>
+            </div>
+
+            <label class="toggle-row">
+              <div>
+                <strong>Fallback Akhir ke Keyword FAQ Lokal</strong>
+                <p class="muted">Jika seluruh LLM tidak dapat dihubungi, chatbot tetap menjawab memakai pencocokan FAQ lokal.</p>
+              </div>
+              <input id="opt-fb-local-faq" type="checkbox" class="toggle-input">
+            </label>
+          </div>
+
+          <div class="card stack-md">
+            <h3>Tuning RAG &amp; Semantic Embedding (Opsional)</h3>
+            <div class="grid-4">
+              <label class="field">
+                <span>Top-K Chunks (1 - 15)</span>
+                <input id="opt-rag-top-k" type="number" min="1" max="15" step="1">
+              </label>
+              <label class="field">
+                <span>Min Skor Relevansi (0 - 1)</span>
+                <input id="opt-rag-min-score" type="number" min="0" max="1" step="0.01">
+              </label>
+              <label class="field">
+                <span>Chunk Size (karakter)</span>
+                <input id="opt-rag-chunk-size" type="number" min="200" max="4000" step="50">
+              </label>
+              <label class="field">
+                <span>Chunk Overlap</span>
+                <input id="opt-rag-chunk-overlap" type="number" min="0" max="1000" step="25">
+              </label>
+            </div>
+            <small class="help">Setelah mengubah Chunk Size, Overlap, atau mengaktifkan Semantic Embedding, klik <strong>Re-index Semua</strong> di tab RAG Knowledge Base.</small>
+
+            <div class="divider"></div>
+
+            <label class="toggle-row">
+              <div>
+                <strong>Aktifkan Semantic Embedding + Hybrid RRF (Opsional)</strong>
+                <p class="muted">Menggabungkan Full-Text Search dengan kemiripan vektor semantik. Biarkan mati jika memakai 9Router tanpa endpoint <code>/embeddings</code>.</p>
+              </div>
+              <input id="opt-semantic-enabled" type="checkbox" class="toggle-input">
+            </label>
+
+            <div id="semantic-fields" class="stack-md" hidden>
+              <div class="grid-2">
+                <label class="field">
+                  <span>Provider Embedding</span>
+                  <select id="opt-emb-provider">
+                    <option value="openai_compatible">OpenAI-Compatible (/embeddings)</option>
+                    <option value="gemini">Google Gemini Native (:embedContent)</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>Model Embedding</span>
+                  <input id="opt-emb-model" type="text" placeholder="Contoh: text-embedding-3-small atau text-embedding-004">
+                </label>
+              </div>
+              <div class="grid-2">
+                <label class="field">
+                  <span>Base URL Embedding (kosong = pakai Base URL utama)</span>
+                  <input id="opt-emb-base-url" type="url" placeholder="https://api.openai.com/v1">
+                </label>
+                <label class="field">
+                  <div class="field-label-row">
+                    <span>API Key Embedding</span>
+                    <span id="emb-key-status" class="key-badge">Opsional</span>
+                  </div>
+                  <input id="opt-emb-api-key" type="password" placeholder="Kosong = gunakan API key utama dashboard" autocomplete="new-password">
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <div class="sticky-save-bar">
+            <span id="options-version-label" class="muted">Versi konfigurasi -</span>
+            <button id="btn-save-options" type="submit" class="btn btn-primary">Simpan Opsi &amp; Efisiensi</button>
+          </div>
+        </form>
+      </section>
+
+      <!-- TAB 4: PLAYGROUND & RAG INSPECTOR -->
+      <section id="tab-playground" class="tab-panel" aria-labelledby="heading-playground">
+        <div class="panel-intro">
+          <div>
+            <h2 id="heading-playground">Test Playground &amp; RAG Inspector</h2>
+            <p class="muted">Uji pertanyaan secara langsung untuk memverifikasi kualitas jawaban, chunk PDF yang terambil, cache hit, latency, dan estimasi token.</p>
+          </div>
+        </div>
+
+        <div class="playground-layout">
+          <div class="card chat-card">
+            <div class="card-head">
+              <h3>Simulasi Percakapan</h3>
+              <label class="checkbox-inline">
+                <input id="pg-bypass-cache" type="checkbox" checked>
+                <span>Bypass Cache</span>
+              </label>
+            </div>
+
+            <div id="pg-messages" class="chat-log" aria-live="polite">
+              <div class="state-box">Kirim pertanyaan uji di bawah untuk melihat respons chatbot dan rincian konteks RAG di panel inspektor.</div>
+            </div>
+
+            <div class="quick-prompts">
+              <button type="button" class="chip-btn" data-prompt="Dokumen apa saja yang wajib diunggah?">Syarat dokumen</button>
+              <button type="button" class="chip-btn" data-prompt="Berapa tinggi minimum Mojang dan Jajaka?">Syarat tinggi badan</button>
+              <button type="button" class="chip-btn" data-prompt="Apakah saya lolos seleksi?">Uji guardrail</button>
+            </div>
+
+            <form id="pg-form" class="chat-input-row">
+              <input id="pg-input" type="text" placeholder="Ketik pertanyaan uji..." maxlength="1000" required>
+              <button id="pg-submit" type="submit" class="btn btn-primary">Kirim Uji</button>
+            </form>
+          </div>
+
+          <aside class="card inspector-card" aria-label="Inspektor eksekusi dan RAG">
+            <div class="card-head">
+              <h3>Inspektor RAG &amp; Eksekusi</h3>
+            </div>
+            <div id="pg-inspector-empty" class="state-box">
+              Hasil analisis terakhir (provider, model, latency, cache hit, token, dan chunk PDF yang terambil) akan tampil di sini.
+            </div>
+            <div id="pg-inspector-content" class="stack-md" hidden>
+              <dl class="meta-grid">
+                <div><dt>Provider</dt><dd id="ins-provider">-</dd></div>
+                <div><dt>Model</dt><dd id="ins-model" class="mono">-</dd></div>
+                <div><dt>Latency</dt><dd id="ins-latency" class="mono">-</dd></div>
+                <div><dt>Cache</dt><dd id="ins-cache">-</dd></div>
+                <div><dt>Token Prompt (est.)</dt><dd id="ins-ptok" class="mono">-</dd></div>
+                <div><dt>Token Output (est.)</dt><dd id="ins-ctok" class="mono">-</dd></div>
+              </dl>
+
+              <div id="ins-guardrail-box" class="notice notice-warn" hidden></div>
+
+              <div>
+                <h4>Jejak Eksekusi</h4>
+                <ul id="ins-attempts" class="attempt-list"></ul>
+              </div>
+
+              <div>
+                <h4>Chunks RAG Terambil (<span id="ins-chunk-count">0</span>)</h4>
+                <div id="ins-chunks" class="chunk-stack"></div>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- TAB 5: MONITORING -->
+      <section id="tab-monitoring" class="tab-panel" aria-labelledby="heading-monitoring">
+        <div class="panel-intro">
+          <div>
+            <h2 id="heading-monitoring">Monitoring Pemakaian &amp; Efisiensi</h2>
+            <p class="muted">Statistik aktual dari log database <code>llm_usage_logs</code> dan status cache aktif.</p>
+          </div>
+          <div class="inline-actions">
+            <select id="analytics-days" aria-label="Rentang waktu statistik">
+              <option value="1">24 jam terakhir</option>
+              <option value="7" selected>7 hari terakhir</option>
+              <option value="30">30 hari terakhir</option>
+            </select>
+            <button id="btn-refresh-analytics" type="button" class="btn btn-secondary">Muat Ulang</button>
+          </div>
+        </div>
+
+        <div id="analytics-loading" class="state-box" hidden>Memuat statistik pemakaian...</div>
+        <div id="analytics-error" class="notice notice-error" hidden></div>
+
+        <div class="kpi-grid" id="analytics-kpis">
+          <div class="kpi-card"><span>Total Request</span><strong id="kpi-total">0</strong></div>
+          <div class="kpi-card"><span>Cache Hit Rate</span><strong id="kpi-cache-rate">0%</strong><small id="kpi-cache-entries" class="muted">0 entri cache aktif</small></div>
+          <div class="kpi-card"><span>Rata-rata Latency</span><strong id="kpi-latency">0 ms</strong></div>
+          <div class="kpi-card"><span>Estimasi Total Token</span><strong id="kpi-tokens">0</strong></div>
+          <div class="kpi-card"><span>Fallback / Error</span><strong id="kpi-issues">0 / 0</strong><small id="kpi-guardrail" class="muted">0 ditolak guardrail</small></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3>Log Request Terbaru</h3>
+            <span class="muted">40 interaksi terakhir dari chatbot publik dan playground</span>
+          </div>
+          <div id="logs-empty" class="state-box" hidden>
+            Belum ada log pemakaian pada periode ini. Uji pertanyaan di tab Playground atau melalui chatbot portal MOKA.
+          </div>
+          <div class="table-wrap" id="logs-table-wrap" hidden>
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Waktu</th>
+                  <th>Sumber</th>
+                  <th>Pertanyaan</th>
+                  <th>Provider / Model</th>
+                  <th>Status</th>
+                  <th>Chunks</th>
+                  <th>Token (est.)</th>
+                  <th>Latency</th>
+                </tr>
+              </thead>
+              <tbody id="logs-table-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Modal Inspeksi Chunks Dokumen -->
+  <div id="chunks-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="chunks-modal-title" hidden>
+    <div class="modal-panel">
+      <div class="modal-head">
+        <div>
+          <h3 id="chunks-modal-title">Inspeksi Chunks Dokumen</h3>
+          <p id="chunks-modal-meta" class="muted"></p>
+        </div>
+        <button id="chunks-modal-close" type="button" class="btn btn-ghost">Tutup</button>
+      </div>
+      <div id="chunks-modal-body" class="modal-body stack-sm"></div>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -8,8 +8,8 @@ CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 
 CREATE TABLE IF NOT EXISTS users (
   id                         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  name                       VARCHAR(150) NOT NULL,
-  email                      VARCHAR(254) NOT NULL UNIQUE,
+  name                       VARCHAR(60) NOT NULL CHECK (char_length(name) BETWEEN 3 AND 60),
+  email                      VARCHAR(50) NOT NULL UNIQUE CHECK (char_length(email) <= 50),
   password_hash              TEXT NOT NULL,
   role                       VARCHAR(20) NOT NULL DEFAULT 'participant' CHECK (role IN ('participant', 'committee')),
   email_verified_at          TIMESTAMPTZ NULL,
@@ -67,26 +67,35 @@ CREATE INDEX IF NOT EXISTS idx_user_sessions_user_id ON user_sessions(user_id);
 CREATE TABLE IF NOT EXISTS applications (
   id                     UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   owner_id               UUID NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
-  full_name              VARCHAR(150) NULL,
-  phone                  VARCHAR(40) NULL,
+  full_name              VARCHAR(60) NULL CHECK (full_name IS NULL OR char_length(full_name) BETWEEN 3 AND 60),
+  phone                  VARCHAR(15) NULL CHECK (phone IS NULL OR phone ~ '^08[0-9]{8,13}$'),
   category               VARCHAR(20) NULL CHECK (category IN ('Mojang', 'Jajaka')),
   birth_date             DATE NULL,
-  height                 INT NULL CHECK (height IS NULL OR (height >= 1 AND height <= 300)),
-  weight                 NUMERIC(5,1) NULL CHECK (weight IS NULL OR (weight >= 25 AND weight <= 250)),
+  height                 INT NULL,
+  weight                 NUMERIC(5,1) NULL CHECK (weight IS NULL OR (weight >= 30 AND weight <= 180)),
   education              VARCHAR(200) NULL,
   district               VARCHAR(150) NULL,
-  address                TEXT NULL,
+  address                VARCHAR(250) NULL CHECK (address IS NULL OR char_length(address) <= 250),
   eligibility            BOOLEAN NOT NULL DEFAULT FALSE,
   status                 VARCHAR(20) NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'pending', 'accepted', 'rejected')),
   locked_status          BOOLEAN NOT NULL DEFAULT FALSE,
-  review_note            TEXT NULL,
+  review_note            VARCHAR(500) NULL CHECK (review_note IS NULL OR char_length(review_note) <= 500),
   requirements_confirmed BOOLEAN NOT NULL DEFAULT FALSE,
   decided_by             UUID NULL REFERENCES users(id) ON DELETE SET NULL,
   decided_by_name        VARCHAR(150) NULL,
   decided_at             TIMESTAMPTZ NULL,
   submitted_at           TIMESTAMPTZ NULL,
   created_at             TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  updated_at             TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  updated_at             TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT applications_height_check CHECK (
+    height IS NULL OR (
+      height <= 220 AND (
+        (category = 'Mojang' AND height >= 165) OR
+        (category = 'Jajaka' AND height >= 170) OR
+        (category IS NULL AND height >= 165)
+      )
+    )
+  )
 );
 CREATE INDEX IF NOT EXISTS idx_applications_status ON applications(status);
 CREATE INDEX IF NOT EXISTS idx_applications_category ON applications(category);
@@ -97,7 +106,7 @@ CREATE TABLE IF NOT EXISTS documents (
   owner_id                  UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   application_id            UUID NOT NULL REFERENCES applications(id) ON DELETE CASCADE,
   kind                      VARCHAR(40) NOT NULL CHECK (kind IN ('portrait', 'fullBody', 'closeUp', 'identity', 'cv', 'certificate')),
-  original_name             VARCHAR(255) NOT NULL,
+  original_name             VARCHAR(100) NOT NULL CHECK (char_length(original_name) <= 100),
   filename                  VARCHAR(255) NOT NULL,
   storage_bucket            VARCHAR(100) NOT NULL DEFAULT 'moka-documents',
   storage_path              TEXT NULL,
@@ -138,10 +147,10 @@ CREATE TABLE IF NOT EXISTS interviews (
   id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   participant_id   UUID NULL REFERENCES users(id) ON DELETE SET NULL,
   date             TIMESTAMPTZ NOT NULL,
-  location         VARCHAR(500) NOT NULL,
-  session_label    VARCHAR(150) NULL,
-  link             TEXT NULL,
-  note             TEXT NULL,
+  location         VARCHAR(150) NOT NULL CHECK (char_length(location) <= 150),
+  session_label    VARCHAR(80) NULL,
+  link             VARCHAR(200) NULL CHECK (link IS NULL OR char_length(link) <= 200),
+  note             VARCHAR(500) NULL CHECK (note IS NULL OR char_length(note) <= 500),
   attendance_rules TEXT NULL,
   status           VARCHAR(20) NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'published', 'cancelled')),
   created_by       UUID NULL REFERENCES users(id) ON DELETE SET NULL,
@@ -172,7 +181,7 @@ CREATE INDEX IF NOT EXISTS idx_review_history_recorded_at ON review_history(reco
 
 CREATE TABLE IF NOT EXISTS settings (
   id                          VARCHAR(50) PRIMARY KEY DEFAULT 'moka-default',
-  registration_note           TEXT NULL,
+  registration_note           VARCHAR(250) NULL CHECK (registration_note IS NULL OR char_length(registration_note) <= 250),
   parent_permission_template  TEXT NULL,
   registration_form_template  TEXT NULL,
   cv_template                 TEXT NULL,
@@ -180,11 +189,11 @@ CREATE TABLE IF NOT EXISTS settings (
   selection_release_at        TIMESTAMPTZ NULL,
   upload_note                 TEXT NULL,
   physical_note               TEXT NULL,
-  whatsapp_group_url          TEXT NULL,
-  interview_requirements_note TEXT NULL,
-  contact_person_name         VARCHAR(150) NULL,
-  contact_person_info         TEXT NULL,
-  event_year                  VARCHAR(16) NOT NULL DEFAULT '2026',
+  whatsapp_group_url          VARCHAR(200) NULL CHECK (whatsapp_group_url IS NULL OR char_length(whatsapp_group_url) <= 200),
+  interview_requirements_note VARCHAR(800) NULL CHECK (interview_requirements_note IS NULL OR char_length(interview_requirements_note) <= 800),
+  contact_person_name         VARCHAR(80) NULL CHECK (contact_person_name IS NULL OR char_length(contact_person_name) <= 80),
+  contact_person_info         VARCHAR(200) NULL CHECK (contact_person_info IS NULL OR char_length(contact_person_info) <= 200),
+  event_year                  VARCHAR(4) NOT NULL DEFAULT '2026' CHECK (event_year ~ '^[0-9]{4}$' AND event_year::int BETWEEN 2024 AND 2035),
   theme                       JSONB NOT NULL DEFAULT '{"presetId":"burgundy-sunda","brand":"#810b38","cocoa":"#541a1a","canvas":"#f1e2d1","paper":"#fbf6f0","accent":"#dcc3aa","logoUrl":"/images/logo-moka.png","coverUrl":"/images/Cover.png","eventYear":"2026"}'::jsonb,
   announcements_published_at  TIMESTAMPTZ NULL,
   updated_by                  UUID NULL REFERENCES users(id) ON DELETE SET NULL,
@@ -193,11 +202,11 @@ CREATE TABLE IF NOT EXISTS settings (
 
 CREATE TABLE IF NOT EXISTS timelines (
   id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  title        VARCHAR(200) NOT NULL,
-  description  TEXT NULL,
+  title        VARCHAR(80) NOT NULL CHECK (char_length(title) BETWEEN 1 AND 80),
+  description  VARCHAR(300) NULL CHECK (description IS NULL OR char_length(description) <= 300),
   start_date   TIMESTAMPTZ NULL,
   end_date     TIMESTAMPTZ NULL,
-  sort_order   INT NOT NULL DEFAULT 0,
+  sort_order   INT NOT NULL DEFAULT 1 CHECK (sort_order BETWEEN 1 AND 50),
   is_published BOOLEAN NOT NULL DEFAULT TRUE,
   created_by   UUID NULL REFERENCES users(id) ON DELETE SET NULL,
   created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -279,10 +288,10 @@ ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO timelines (title, description, sort_order, is_published)
 SELECT * FROM (VALUES
-  ('Pendaftaran & Unggah Dokumen', 'Peserta melengkapi wizard 3 langkah (formulir, unggah 5 dokumen wajib, pratinjau & kirim).', 1, TRUE),
+  ('Pendaftaran & Unggah Dokumen', 'Peserta melengkapi 3 tahapan pendaftaran (formulir, unggah 5 dokumen wajib, pratinjau & kirim).', 1, TRUE),
   ('Verifikasi Administrasi Panitia', 'Panitia memeriksa berkas digital & fisik serta menetapkan keputusan administrasi.', 2, TRUE),
   ('Pengumuman Hasil Seleksi', 'Peserta melihat hasil seleksi setelah waktu pembukaan hasil resmi tiba (WIB).', 3, TRUE),
-  ('Wawancara / Interview', 'Peserta lolos administrasi mengikuti jadwal interview yang dipublikasikan panitia.', 4, TRUE)
+  ('Tahap Wawancara', 'Peserta lolos administrasi mengikuti jadwal wawancara yang dipublikasikan panitia.', 4, TRUE)
 ) AS seed(title, description, sort_order, is_published)
 WHERE NOT EXISTS (SELECT 1 FROM timelines);
 
@@ -297,7 +306,7 @@ SELECT * FROM (VALUES
   (
     'Di mana mengunduh template CV & berkas?',
     ARRAY['template', 'cv', 'unduh', 'surat izin', 'formulir'],
-    'Surat Izin Orang Tua dan Formulir Pendaftaran hanya perlu diunduh untuk referensi, sedangkan Template CV diunduh lalu diunggah kembali setelah diisi pada langkah 02 Upload Dokumen.',
+    'Surat Izin Orang Tua dan Formulir Pendaftaran hanya perlu diunduh untuk referensi, sedangkan Template CV diunduh lalu diunggah kembali setelah diisi pada langkah 02 Unggah Dokumen.',
     TRUE, 2, TRUE
   ),
   (
@@ -307,9 +316,9 @@ SELECT * FROM (VALUES
     TRUE, 3, TRUE
   ),
   (
-    'Di mana melihat jadwal interview?',
+    'Di mana melihat jadwal wawancara?',
     ARRAY['interview', 'wawancara', 'jadwal', 'lokasi'],
-    'Jadwal interview terlihat oleh peserta berstatus Lolos administrasi setelah waktu pembukaan hasil seleksi tiba dan jadwal dipublikasikan oleh panitia.',
+    'Jadwal wawancara terlihat oleh peserta berstatus Lolos administrasi setelah waktu pembukaan hasil seleksi tiba dan jadwal dipublikasikan oleh panitia.',
     TRUE, 4, TRUE
   ),
   (
@@ -326,3 +335,141 @@ SELECT * FROM (VALUES
   )
 ) AS seed(question, keywords, answer, is_suggestion, sort_order, is_active)
 WHERE NOT EXISTS (SELECT 1 FROM faq_items);
+
+-- 8. DASHBOARD KHUSUS KONFIGURASI LLM & RAG KNOWLEDGE BASE CHATBOT (Migrasi 005)
+
+CREATE TABLE IF NOT EXISTS llm_configs (
+  id                          VARCHAR(40) PRIMARY KEY DEFAULT 'default',
+  provider_type               VARCHAR(40) NOT NULL DEFAULT 'openai_compatible'
+                                CHECK (provider_type IN ('openai_compatible', 'gemini')),
+  base_url                    TEXT NOT NULL DEFAULT 'http://localhost:20128/v1',
+  api_key_encrypted           TEXT NULL,
+  selected_model              VARCHAR(160) NOT NULL DEFAULT '',
+  fallback_enabled            BOOLEAN NOT NULL DEFAULT FALSE,
+  fallback_provider_type      VARCHAR(40) NOT NULL DEFAULT 'none'
+                                CHECK (fallback_provider_type IN ('openai_compatible', 'gemini', 'none')),
+  fallback_base_url           TEXT NOT NULL DEFAULT '',
+  fallback_api_key_encrypted  TEXT NULL,
+  fallback_model              VARCHAR(160) NOT NULL DEFAULT '',
+  fallback_to_local_faq       BOOLEAN NOT NULL DEFAULT TRUE,
+  system_prompt               TEXT NOT NULL DEFAULT 'Anda adalah MOKA Assistant untuk portal pendaftaran Mojang Jajaka Kabupaten Bogor. Jawab ramah, akurat, ringkas (1-4 kalimat) dalam Bahasa Indonesia hanya berdasarkan Knowledge Base & FAQ resmi yang diberikan. Dilarang mengarang aturan, jadwal, kuota, atau menyatakan status kelulusan pribadi peserta.',
+  temperature                 NUMERIC(3,2) NOT NULL DEFAULT 0.15
+                                CHECK (temperature >= 0 AND temperature <= 2),
+  max_tokens                  INT NOT NULL DEFAULT 512
+                                CHECK (max_tokens BETWEEN 64 AND 4096),
+  timeout_ms                  INT NOT NULL DEFAULT 15000
+                                CHECK (timeout_ms BETWEEN 3000 AND 60000),
+  guardrail_enabled           BOOLEAN NOT NULL DEFAULT TRUE,
+  custom_blocked_patterns     TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
+  rag_enabled                 BOOLEAN NOT NULL DEFAULT TRUE,
+  use_faq_context             BOOLEAN NOT NULL DEFAULT TRUE,
+  rag_top_k                   INT NOT NULL DEFAULT 4
+                                CHECK (rag_top_k BETWEEN 1 AND 15),
+  rag_min_score               NUMERIC(6,4) NOT NULL DEFAULT 0.0200
+                                CHECK (rag_min_score >= 0 AND rag_min_score <= 1),
+  rag_chunk_size              INT NOT NULL DEFAULT 900
+                                CHECK (rag_chunk_size BETWEEN 200 AND 4000),
+  rag_chunk_overlap           INT NOT NULL DEFAULT 150
+                                CHECK (rag_chunk_overlap BETWEEN 0 AND 1000),
+  semantic_enabled            BOOLEAN NOT NULL DEFAULT FALSE,
+  embedding_provider_type     VARCHAR(40) NOT NULL DEFAULT 'openai_compatible'
+                                CHECK (embedding_provider_type IN ('openai_compatible', 'gemini')),
+  embedding_base_url          TEXT NOT NULL DEFAULT '',
+  embedding_api_key_encrypted TEXT NULL,
+  embedding_model             VARCHAR(160) NOT NULL DEFAULT '',
+  cache_enabled               BOOLEAN NOT NULL DEFAULT TRUE,
+  cache_ttl_seconds           INT NOT NULL DEFAULT 3600
+                                CHECK (cache_ttl_seconds BETWEEN 60 AND 604800),
+  config_version              INT NOT NULL DEFAULT 1,
+  kb_version                  INT NOT NULL DEFAULT 1,
+  ats_enabled                 BOOLEAN NOT NULL DEFAULT TRUE,
+  ats_model_override          VARCHAR(160) NOT NULL DEFAULT '',
+  updated_at                  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Sinkronisasi kolom tambahan bagi DB yang sudah dibuat sebelum Migrasi 006.
+ALTER TABLE llm_configs
+  ADD COLUMN IF NOT EXISTS ats_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  ADD COLUMN IF NOT EXISTS ats_model_override VARCHAR(160) NOT NULL DEFAULT '';
+
+INSERT INTO llm_configs (id)
+VALUES ('default')
+ON CONFLICT (id) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS rag_documents (
+  id                 UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  title              VARCHAR(200) NOT NULL,
+  source_type        VARCHAR(20) NOT NULL DEFAULT 'pdf'
+                       CHECK (source_type IN ('pdf', 'text', 'markdown')),
+  filename           VARCHAR(255) NULL,
+  file_size_bytes    BIGINT NOT NULL DEFAULT 0,
+  mime_type          VARCHAR(120) NOT NULL DEFAULT 'application/pdf',
+  raw_text           TEXT NOT NULL DEFAULT '',
+  page_count         INT NOT NULL DEFAULT 1,
+  chunk_count        INT NOT NULL DEFAULT 0,
+  is_active          BOOLEAN NOT NULL DEFAULT TRUE,
+  is_scanned_warning BOOLEAN NOT NULL DEFAULT FALSE,
+  status             VARCHAR(20) NOT NULL DEFAULT 'ready'
+                       CHECK (status IN ('ready', 'error')),
+  error_message      TEXT NULL,
+  created_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at         TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_rag_documents_active_created
+  ON rag_documents(is_active, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS rag_chunks (
+  id             UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  document_id    UUID NOT NULL REFERENCES rag_documents(id) ON DELETE CASCADE,
+  chunk_index    INT NOT NULL,
+  page_number    INT NULL,
+  content        TEXT NOT NULL,
+  token_estimate INT NOT NULL DEFAULT 0,
+  search_vector  TSVECTOR NOT NULL,
+  embedding      REAL[] NULL,
+  created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_rag_chunks_document_id
+  ON rag_chunks(document_id, chunk_index);
+CREATE INDEX IF NOT EXISTS idx_rag_chunks_search_vector
+  ON rag_chunks USING GIN (search_vector);
+
+CREATE TABLE IF NOT EXISTS llm_cache (
+  cache_key  VARCHAR(64) PRIMARY KEY,
+  question   TEXT NOT NULL,
+  answer     TEXT NOT NULL,
+  matched    BOOLEAN NOT NULL DEFAULT TRUE,
+  provider   VARCHAR(60) NOT NULL,
+  model      VARCHAR(160) NULL,
+  hits       INT NOT NULL DEFAULT 0,
+  expires_at TIMESTAMPTZ NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_llm_cache_expires_at
+  ON llm_cache(expires_at);
+
+CREATE TABLE IF NOT EXISTS llm_usage_logs (
+  id                    UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  source                VARCHAR(20) NOT NULL DEFAULT 'public'
+                          CHECK (source IN ('public', 'playground', 'ats')),
+  question_preview      VARCHAR(200) NOT NULL,
+  provider              VARCHAR(60) NOT NULL,
+  model                 VARCHAR(160) NULL,
+  cache_hit             BOOLEAN NOT NULL DEFAULT FALSE,
+  rag_chunks_used       INT NOT NULL DEFAULT 0,
+  prompt_tokens_est     INT NOT NULL DEFAULT 0,
+  completion_tokens_est INT NOT NULL DEFAULT 0,
+  latency_ms            INT NOT NULL DEFAULT 0,
+  status                VARCHAR(20) NOT NULL DEFAULT 'ok'
+                          CHECK (status IN ('ok', 'fallback', 'guardrail', 'error')),
+  error_message         TEXT NULL,
+  created_at            TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_llm_usage_logs_created_at
+  ON llm_usage_logs(created_at DESC);
+
+ALTER TABLE llm_configs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE rag_documents ENABLE ROW LEVEL SECURITY;
+ALTER TABLE rag_chunks ENABLE ROW LEVEL SECURITY;
+ALTER TABLE llm_cache ENABLE ROW LEVEL SECURITY;
+ALTER TABLE llm_usage_logs ENABLE ROW LEVEL SECURITY;
