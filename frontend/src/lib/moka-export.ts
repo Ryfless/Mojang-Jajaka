@@ -1,4 +1,5 @@
 import * as XLSX from 'xlsx'
+import { sanitizeExcelCell } from './input-guards'
 import { statusLabels } from './moka'
 import { classifyEducation, normalizeDistrictName } from './moka-districts'
 import { computeAgeYears, type MokaReportSummary } from './moka-reports'
@@ -19,6 +20,10 @@ function ownerEmail(owner: MokaReportSummary['filteredApplications'][number]['ow
   return typeof owner === 'object' && owner ? owner.email : '-'
 }
 
+function safeSheetRows(rows: Array<Array<string | number>>): Array<Array<string | number>> {
+  return rows.map((row) => row.map((cell) => sanitizeExcelCell(cell)))
+}
+
 export function exportMokaReportExcel(report: MokaReportSummary, eventYear = '2026'): string {
   const wb = XLSX.utils.book_new()
   const filterLabel =
@@ -36,12 +41,9 @@ export function exportMokaReportExcel(report: MokaReportSummary, eventYear = '20
     [],
     ['DEMOGRAFI USIA', 'Mojang', 'Jajaka', 'Total'],
     ...report.ageDistribution.map((row) => [row.label, row.mojang, row.jajaka, row.total]),
-    [],
-    ['KATEGORI PENDIDIKAN / AKTIVITAS', 'Mojang', 'Jajaka', 'Total'],
-    ...report.educationDistribution.map((row) => [row.category, row.mojang, row.jajaka, row.total]),
   ]
 
-  const wsSummary = XLSX.utils.aoa_to_sheet(summaryRows)
+  const wsSummary = XLSX.utils.aoa_to_sheet(safeSheetRows(summaryRows))
   wsSummary['!cols'] = [{ wch: 36 }, { wch: 16 }, { wch: 18 }, { wch: 18 }]
   XLSX.utils.book_append_sheet(wb, wsSummary, 'Ringkasan')
 
@@ -65,7 +67,7 @@ export function exportMokaReportExcel(report: MokaReportSummary, eventYear = '20
           : 'Terwakili',
     ]),
   ]
-  const wsDistricts = XLSX.utils.aoa_to_sheet(districtSheetRows)
+  const wsDistricts = XLSX.utils.aoa_to_sheet(safeSheetRows(districtSheetRows))
   wsDistricts['!cols'] = [
     { wch: 5 },
     { wch: 22 },
@@ -114,7 +116,7 @@ export function exportMokaReportExcel(report: MokaReportSummary, eventYear = '20
       formatIsoDate(app.submittedAt),
     ]),
   ]
-  const wsParticipants = XLSX.utils.aoa_to_sheet(participantRows)
+  const wsParticipants = XLSX.utils.aoa_to_sheet(safeSheetRows(participantRows))
   wsParticipants['!cols'] = [
     { wch: 5 },
     { wch: 14 },
@@ -147,7 +149,7 @@ export function exportMokaReportExcel(report: MokaReportSummary, eventYear = '20
       '',
     ]),
   ]
-  const wsAccepted = XLSX.utils.aoa_to_sheet(acceptedRows)
+  const wsAccepted = XLSX.utils.aoa_to_sheet(safeSheetRows(acceptedRows))
   wsAccepted['!cols'] = [
     { wch: 5 },
     { wch: 14 },

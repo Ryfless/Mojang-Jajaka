@@ -21,6 +21,7 @@ import {
 import { PARTICIPANT_SCENARIOS } from '@/data/dummy-moka'
 import { documentTypes, emptyProfile, requiredDocumentCount, type Profile } from '@/lib/moka'
 import { applyThemeToDocument } from '@/lib/theme'
+import { ApiError, isModuleLive } from '@/services/moka-api-client'
 import {
   getParticipantUsers,
   mokaApi,
@@ -28,6 +29,7 @@ import {
   setActiveParticipant,
   setActiveRole,
 } from '@/services/moka-mock-service'
+import type { MokaUser } from '@/types/moka'
 import { Alert, AppLink, Button, Modal, Select, Text, Wordmark } from './ui'
 import Assistant from './assistant'
 import ParticipantViews from './participant'
@@ -55,6 +57,10 @@ function profileFromWorkspace(result: WorkspaceData): Profile {
 function WorkspaceContent({ committee = false }: { committee?: boolean }) {
   const navigateRouter = useNavigate()
   const role = committee ? 'committee' : 'participant'
+  const authLive = isModuleLive('auth')
+  const workspaceLive = isModuleLive(committee ? 'committee' : 'participant')
+  const [sessionUser, setSessionUser] = useState<MokaUser | null>(null)
+  const [authChecked, setAuthChecked] = useState(() => !authLive)
   const [data, setData] = useState<WorkspaceData | null>(null)
   const [page, setPage] = useState('dashboard')
   const [wizardStep, setWizardStep] = useState<'form' | 'documents' | 'preview'>('form')
@@ -68,32 +74,80 @@ function WorkspaceContent({ committee = false }: { committee?: boolean }) {
   const [loggingOut, setLoggingOut] = useState(false)
 
   const refresh = useCallback(async () => {
-    const result: WorkspaceData = await mokaApi('workspace', undefined, role)
-    applyThemeToDocument(result.settings.theme)
-    setData(result)
-    if (!committee) {
-      setProfile(profileFromWorkspace(result))
+    try {
+      const result: WorkspaceData = await mokaApi('workspace', undefined, role)
+      applyThemeToDocument(result.settings.theme)
+      setData(result)
+      if (!committee) {
+        setProfile(profileFromWorkspace(result))
+      }
+    } catch (e) {
+      if (authLive && e instanceof ApiError && e.status === 401) {
+        navigateRouter('/', { replace: true })
+        return
+      }
+      throw e
     }
-  }, [committee, role])
+  }, [authLive, committee, navigateRouter, role])
 
   useEffect(() => {
     let active = true
-    mokaApi('workspace', undefined, role)
-      .then((result: WorkspaceData) => {
+
+    const loadWorkspace = () =>
+      mokaApi('workspace', undefined, role)
+        .then((result: WorkspaceData) => {
+          if (!active) return
+          applyThemeToDocument(result.settings.theme)
+          setData(result)
+          if (!committee) {
+            setProfile(profileFromWorkspace(result))
+          }
+        })
+        .catch((e) => {
+          if (active) setError((e as Error).message)
+        })
+
+    if (!authLive) {
+      void loadWorkspace()
+      return () => {
+        active = false
+      }
+    }
+
+    mokaApi('session', undefined, role)
+      .then((res: { user?: MokaUser }) => {
         if (!active) return
-        applyThemeToDocument(result.settings.theme)
-        setData(result)
-        if (!committee) {
-          setProfile(profileFromWorkspace(result))
+        const user = res?.user
+        if (!user) {
+          navigateRouter('/', { replace: true })
+          return
         }
+        if (committee && user.role !== 'committee') {
+          navigateRouter('/peserta', { replace: true })
+          return
+        }
+        if (!committee && user.role !== 'participant') {
+          navigateRouter('/panitia', { replace: true })
+          return
+        }
+        setSessionUser(user)
+        setAuthChecked(true)
+        return loadWorkspace()
       })
       .catch((e) => {
-        if (active) setError((e as Error).message)
+        if (!active) return
+        if (e instanceof ApiError && e.status === 401) {
+          navigateRouter('/', { replace: true })
+          return
+        }
+        setAuthChecked(true)
+        setError((e as Error).message)
       })
+
     return () => {
       active = false
     }
-  }, [committee, role])
+  }, [authLive, committee, navigateRouter, role])
 
   useEffect(() => {
     if (!toast) return
@@ -116,6 +170,9 @@ function WorkspaceContent({ committee = false }: { committee?: boolean }) {
                   applications: result.applications ?? current.applications,
                   documents: result.documents ?? current.documents,
                   reviewHistory: result.reviewHistory ?? current.reviewHistory,
+                  interviews: result.interviews ?? current.interviews,
+                  timelines: result.timelines ?? current.timelines,
+                  totalApplications: result.totalApplications ?? current.totalApplications,
                   selectionResultViewed:
                     result.selectionResultViewed ?? current.selectionResultViewed,
                   serverTime: result.serverTime,
@@ -177,6 +234,18 @@ function WorkspaceContent({ committee = false }: { committee?: boolean }) {
 
   const app = data?.applications[0]
   const isOnboarding = !committee && (!app || (app.status === 'draft' && !app.submittedAt))
+  const activeOnboardingCategory: 'neutral' | 'Mojang' | 'Jajaka' =
+    profile.category === 'Mojang' || profile.category === 'Jajaka'
+      ? profile.category
+      : app?.category === 'Mojang' || app?.category === 'Jajaka'
+        ? app.category
+        : 'neutral'
+  const categoryBadgeLabel =
+    activeOnboardingCategory === 'Mojang'
+      ? 'Mojang · Perempuan'
+      : activeOnboardingCategory === 'Jajaka'
+        ? 'Jajaka · Laki-laki'
+        : ''
   const eventYear = data?.settings.theme?.eventYear || data?.settings.eventYear || '2026'
   const wizardSteps = [
     {
@@ -188,7 +257,7 @@ function WorkspaceContent({ committee = false }: { committee?: boolean }) {
     {
       key: 'documents' as const,
       step: '02',
-      label: 'Upload dokumen',
+      label: 'Unggah dokumen',
       desc: 'Template CV & berkas pendukung',
     },
     {
@@ -228,7 +297,7 @@ function WorkspaceContent({ committee = false }: { committee?: boolean }) {
   const currentLabel =
     menu.find((item) => item.key === page)?.label || pageLabels[page] || 'Dashboard'
 
-  if (!data && !error)
+  if ((!authChecked || !data) && !error)
     return (
       <main className="flex min-h-dvh flex-col items-center justify-center gap-6 bg-canvas">
         <Wordmark />
@@ -257,6 +326,8 @@ function WorkspaceContent({ committee = false }: { committee?: boolean }) {
       </main>
     )
 
+  const displayUser = sessionUser ?? data.user
+
   const resetModal = (
     <Modal open={confirmReset} onClose={() => setConfirmReset(false)} title="Reset data dummy?">
       <Text className="text-sm leading-7 text-muted">
@@ -277,22 +348,25 @@ function WorkspaceContent({ committee = false }: { committee?: boolean }) {
   const helpModal = (
     <Modal open={help} onClose={() => setHelp(false)} title="Pusat bantuan MOKA">
       <Text className="text-sm leading-8 text-muted">
-        Buka MOKA Assistant di kanan bawah untuk pertanyaan tentang persyaratan, template CV,
-        unggahan dokumen, dan jadwal. Pada versi frontend React + TypeScript ini, seluruh data
-        berjalan memakai data dummy lokal di browser tanpa backend server maupun database.
+        {authLive || workspaceLive
+          ? 'Buka MOKA Assistant di kanan bawah untuk pertanyaan seputar persyaratan pendaftaran, template dokumen, unggahan berkas, dan jadwal seleksi.'
+          : 'Buka MOKA Assistant di kanan bawah untuk pertanyaan tentang persyaratan, template CV, unggahan dokumen, dan jadwal. Pada versi frontend React + TypeScript ini, seluruh data berjalan memakai data dummy lokal di browser tanpa backend server maupun database.'}
       </Text>
-      <Alert className="mt-5 !text-xs">
-        Gunakan pemilih peran (Peserta ↔ Panitia), pemilih skenario peserta, serta tombol Reset Data
-        untuk menguji seluruh alur pendaftaran dan seleksi.
-      </Alert>
+      {!authLive && !workspaceLive && (
+        <Alert className="mt-5 !text-xs">
+          Gunakan pemilih peran (Peserta ↔ Panitia), pemilih skenario peserta, serta tombol Reset Data
+          untuk menguji seluruh alur pendaftaran dan seleksi.
+        </Alert>
+      )}
     </Modal>
   )
 
   const logoutModal = (
     <Modal open={logout} onClose={() => setLogout(false)} title="Keluar dari MOKA?">
       <Text className="text-sm leading-7 text-muted">
-        Anda akan kembali ke halaman masuk portal MOKA. Perubahan dummy di browser tetap tersimpan
-        kecuali di-reset.
+        {authLive
+          ? 'Anda akan keluar dari sesi akun MOKA saat ini dan kembali ke halaman masuk.'
+          : 'Anda akan kembali ke halaman masuk portal MOKA. Perubahan dummy di browser tetap tersimpan kecuali di-reset.'}
       </Text>
       <div className="mt-6 flex justify-end gap-3">
         <Button variant="secondary" onClick={() => setLogout(false)}>
@@ -304,7 +378,7 @@ function WorkspaceContent({ committee = false }: { committee?: boolean }) {
             setLoggingOut(true)
             try {
               await mokaApi('logout', {})
-              navigateRouter('/')
+              navigateRouter('/', { replace: true })
             } catch (e) {
               setError((e as Error).message)
               setLogout(false)
@@ -340,29 +414,46 @@ function WorkspaceContent({ committee = false }: { committee?: boolean }) {
   if (isOnboarding)
     return (
       <div className="min-h-dvh bg-canvas">
-        <header className="sticky top-0 z-30 border-b border-line bg-cocoa text-champagne">
-          <div className="mx-auto flex h-18 max-w-6xl items-center justify-between gap-4 px-5 sm:px-9">
-            <div className="flex items-center gap-4">
+        <header
+          data-category={activeOnboardingCategory}
+          className="moka-onboarding-header sticky top-0 z-30 border-b border-champagne/20"
+        >
+          <div className="mx-auto flex h-18 max-w-6xl items-center justify-between gap-3 px-4 sm:gap-4 sm:px-9">
+            <div className="flex min-w-0 items-center gap-2.5 sm:gap-4">
               <Wordmark dark compact />
+              {categoryBadgeLabel && (
+                <span className="inline-flex max-w-[132px] items-center truncate rounded-full border border-champagne/30 bg-champagne/14 px-2.5 py-0.5 text-[10px] font-semibold text-ivory transition-colors duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] sm:hidden">
+                  {categoryBadgeLabel}
+                </span>
+              )}
               <span className="hidden h-5 w-px bg-champagne/15 sm:block" />
               <div className="hidden sm:block">
-                <Text className="text-[10px] font-semibold uppercase tracking-[0.18em] text-gold-light">
-                  Alur Pendaftaran Peserta
-                </Text>
+                <div className="flex items-center gap-2.5">
+                  <Text className="text-[10px] font-semibold uppercase tracking-[0.18em] text-gold-light">
+                    Alur Pendaftaran Peserta
+                  </Text>
+                  {categoryBadgeLabel && (
+                    <span className="inline-flex items-center rounded-full border border-champagne/30 bg-champagne/14 px-2.5 py-0.5 text-[10px] font-semibold tracking-normal text-ivory transition-colors duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]">
+                      {categoryBadgeLabel}
+                    </span>
+                  )}
+                </div>
                 <Text className="mt-0.5 text-[11px] text-champagne/80">
                   Selesaikan 3 langkah berikut sebelum masuk ke dashboard peserta
                 </Text>
               </div>
             </div>
             <div className="flex items-center gap-2 sm:gap-3">
-              <Button
-                variant="ghost"
-                className="!min-h-9 !rounded-lg !border !border-champagne/15 !px-3 !py-1.5 !text-xs !text-gold-light hover:!bg-champagne/10"
-                onClick={() => switchRole(true)}
-              >
-                <ArrowLeftRight size={14} />
-                <span className="hidden sm:inline">Mode Panitia</span>
-              </Button>
+              {!authLive && (
+                <Button
+                  variant="ghost"
+                  className="!min-h-9 !rounded-lg !border !border-champagne/15 !px-3 !py-1.5 !text-xs !text-gold-light hover:!bg-champagne/10"
+                  onClick={() => switchRole(true)}
+                >
+                  <ArrowLeftRight size={14} />
+                  <span className="hidden sm:inline">Mode Panitia</span>
+                </Button>
+              )}
               <Button
                 variant="ghost"
                 className="!min-h-9 !rounded-lg !border !border-champagne/15 !px-3 !py-1.5 !text-xs !text-champagne hover:!bg-champagne/10"
@@ -370,42 +461,54 @@ function WorkspaceContent({ committee = false }: { committee?: boolean }) {
               >
                 Pusat bantuan
               </Button>
+              {authLive && (
+                <Button
+                  variant="ghost"
+                  className="!min-h-9 !rounded-lg !border !border-champagne/15 !px-3 !py-1.5 !text-xs !text-champagne hover:!bg-champagne/10"
+                  onClick={() => setLogout(true)}
+                >
+                  <LogOut size={14} />
+                  <span className="hidden sm:inline">Keluar</span>
+                </Button>
+              )}
             </div>
           </div>
-          <div className="border-t border-champagne/10 bg-umber/75">
+          <div className="moka-onboarding-subbar border-t border-champagne/12">
             <div className="mx-auto max-w-6xl px-5 py-3.5 sm:px-9">
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-champagne/15 bg-cocoa/55 px-3.5 py-2 text-xs">
-                <span className="text-[11px] text-champagne/85">
-                  Skenario aktif: <strong className="text-ivory">{data.user.name}</strong> (Draft)
-                </span>
-                <div className="flex flex-wrap items-center gap-2">
-                  <select
-                    aria-label="Pilih skenario peserta"
-                    value={data.user.id}
-                    onChange={(e) => void handleScenarioChange(e.target.value)}
-                    className="rounded-md border border-champagne/25 bg-cocoa px-2.5 py-1 text-[11px] text-ivory outline-none focus:border-gold"
-                  >
-                    {participantOptions.scenarios.map((item) => (
-                      <option key={item.id} value={item.userId}>
-                        {item.shortLabel}
-                      </option>
-                    ))}
-                    {participantOptions.customUsers.map((u) => (
-                      <option key={u.id} value={u.id}>
-                        {u.name} (Baru)
-                      </option>
-                    ))}
-                  </select>
-                  <Button
-                    variant="ghost"
-                    className="!min-h-7 !border !border-champagne/20 !px-2.5 !py-1 !text-[11px] !text-champagne hover:!bg-champagne/10"
-                    onClick={() => setConfirmReset(true)}
-                  >
-                    <RotateCcw size={12} />
-                    Reset
-                  </Button>
+              {!workspaceLive && (
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-champagne/15 bg-cocoa/55 px-3.5 py-2 text-xs">
+                  <span className="text-[11px] text-champagne/85">
+                    Skenario aktif: <strong className="text-ivory">{data.user.name}</strong> (Draft)
+                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      aria-label="Pilih skenario peserta"
+                      value={data.user.id}
+                      onChange={(e) => void handleScenarioChange(e.target.value)}
+                      className="rounded-md border border-champagne/25 bg-cocoa px-2.5 py-1 text-[11px] text-ivory outline-none focus:border-gold"
+                    >
+                      {participantOptions.scenarios.map((item) => (
+                        <option key={item.id} value={item.userId}>
+                          {item.shortLabel}
+                        </option>
+                      ))}
+                      {participantOptions.customUsers.map((u) => (
+                        <option key={u.id} value={u.id}>
+                          {u.name} (Baru)
+                        </option>
+                      ))}
+                    </select>
+                    <Button
+                      variant="ghost"
+                      className="!min-h-7 !border !border-champagne/20 !px-2.5 !py-1 !text-[11px] !text-champagne hover:!bg-champagne/10"
+                      onClick={() => setConfirmReset(true)}
+                    >
+                      <RotateCcw size={12} />
+                      Reset
+                    </Button>
+                  </div>
                 </div>
-              </div>
+              )}
               <ol className="grid gap-2.5 sm:grid-cols-3" aria-label="Tahapan pendaftaran">
                 {wizardSteps.map((item, index) => {
                   const active = wizardStep === item.key
@@ -427,7 +530,7 @@ function WorkspaceContent({ committee = false }: { committee?: boolean }) {
                           setError('')
                           window.scrollTo({ top: 0, behavior: 'smooth' })
                         }}
-                        className={`w-full !min-h-13 !justify-start !gap-3.5 !rounded-xl !border !px-4 !py-2.5 !text-left ${
+                        className={`w-full !min-h-13 !justify-start !gap-3.5 !rounded-xl !border !px-4 !py-2.5 !text-left transition-colors duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                           active
                             ? '!border-gold !bg-champagne/12 !text-ivory'
                             : done
@@ -436,7 +539,7 @@ function WorkspaceContent({ committee = false }: { committee?: boolean }) {
                         }`}
                       >
                         <span
-                          className={`flex size-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
+                          className={`flex size-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold transition-colors duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                             active
                               ? 'bg-gold text-cocoa'
                               : done
@@ -491,6 +594,7 @@ function WorkspaceContent({ committee = false }: { committee?: boolean }) {
         </footer>
         <Assistant />
         {toastBanner}
+        {logoutModal}
         {resetModal}
         {helpModal}
       </div>
@@ -537,59 +641,65 @@ function WorkspaceContent({ committee = false }: { committee?: boolean }) {
           ))}
         </nav>
         <div className="mt-auto shrink-0 px-5 pb-6 pt-4">
-          <div className="mb-4 rounded-xl border border-champagne/15 bg-umber/55 p-3">
-            <Text className="mb-2 text-[9px] font-semibold uppercase tracking-[0.15em] text-gold-light">
-              Mode Simulasi Frontend
-            </Text>
-            <div className="grid grid-cols-2 gap-1.5">
-              <button
-                type="button"
-                onClick={() => switchRole(false)}
-                className={`rounded-md px-2 py-1.5 text-[11px] font-medium transition-colors ${!committee ? 'bg-champagne text-cocoa' : 'text-champagne/80 hover:bg-champagne/10'}`}
+          {!workspaceLive && (
+            <div className="mb-4 rounded-xl border border-champagne/15 bg-umber/55 p-3">
+              {!authLive && (
+                <>
+                  <Text className="mb-2 text-[9px] font-semibold uppercase tracking-[0.15em] text-gold-light">
+                    Mode Simulasi Frontend
+                  </Text>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => switchRole(false)}
+                      className={`rounded-md px-2 py-1.5 text-[11px] font-medium transition-colors ${!committee ? 'bg-champagne text-cocoa' : 'text-champagne/80 hover:bg-champagne/10'}`}
+                    >
+                      Peserta
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => switchRole(true)}
+                      className={`rounded-md px-2 py-1.5 text-[11px] font-medium transition-colors ${committee ? 'bg-champagne text-cocoa' : 'text-champagne/80 hover:bg-champagne/10'}`}
+                    >
+                      Panitia
+                    </button>
+                  </div>
+                </>
+              )}
+              {!committee && (
+                <div className={authLive ? '' : 'mt-2.5'}>
+                  <label className="mb-1 block text-[9px] uppercase tracking-wider text-champagne/70">
+                    Skenario peserta
+                    <Select
+                      aria-label="Pilih skenario peserta"
+                      value={data.user.id}
+                      onChange={(e) => void handleScenarioChange(e.target.value)}
+                      className="mt-1 !min-h-8 !border-champagne/20 !bg-cocoa !px-2.5 !py-1 !text-[11px] !text-ivory"
+                    >
+                      {participantOptions.scenarios.map((item) => (
+                        <option key={item.id} value={item.userId}>
+                          {item.shortLabel}
+                        </option>
+                      ))}
+                      {participantOptions.customUsers.map((u) => (
+                        <option key={u.id} value={u.id}>
+                          {u.name} (Baru)
+                        </option>
+                      ))}
+                    </Select>
+                  </label>
+                </div>
+              )}
+              <Button
+                variant="ghost"
+                onClick={() => setConfirmReset(true)}
+                className={`${authLive && committee ? '' : 'mt-2 '}w-full !min-h-8 !justify-center !gap-1.5 !border !border-champagne/15 !px-2 !py-1.5 !text-[10px] !font-normal !text-champagne/85 hover:!bg-champagne/10`}
               >
-                Peserta
-              </button>
-              <button
-                type="button"
-                onClick={() => switchRole(true)}
-                className={`rounded-md px-2 py-1.5 text-[11px] font-medium transition-colors ${committee ? 'bg-champagne text-cocoa' : 'text-champagne/80 hover:bg-champagne/10'}`}
-              >
-                Panitia
-              </button>
+                <RotateCcw size={12} />
+                {authLive ? 'Reset data contoh' : 'Reset data dummy'}
+              </Button>
             </div>
-            {!committee && (
-              <div className="mt-2.5">
-                <label className="mb-1 block text-[9px] uppercase tracking-wider text-champagne/70">
-                  Skenario peserta
-                  <Select
-                    aria-label="Pilih skenario peserta"
-                    value={data.user.id}
-                    onChange={(e) => void handleScenarioChange(e.target.value)}
-                    className="mt-1 !min-h-8 !border-champagne/20 !bg-cocoa !px-2.5 !py-1 !text-[11px] !text-ivory"
-                  >
-                    {participantOptions.scenarios.map((item) => (
-                      <option key={item.id} value={item.userId}>
-                        {item.shortLabel}
-                      </option>
-                    ))}
-                    {participantOptions.customUsers.map((u) => (
-                      <option key={u.id} value={u.id}>
-                        {u.name} (Baru)
-                      </option>
-                    ))}
-                  </Select>
-                </label>
-              </div>
-            )}
-            <Button
-              variant="ghost"
-              onClick={() => setConfirmReset(true)}
-              className="mt-2 w-full !min-h-8 !justify-center !gap-1.5 !border !border-champagne/15 !px-2 !py-1.5 !text-[10px] !font-normal !text-champagne/85 hover:!bg-champagne/10"
-            >
-              <RotateCcw size={12} />
-              Reset data dummy
-            </Button>
-          </div>
+          )}
           <Button
             variant="ghost"
             className="mb-4 w-full !min-h-10 !justify-between !rounded-lg !border !border-champagne/12 !px-3.5 !py-2.5 !text-[11px] !font-medium !text-gold-light hover:!border-champagne/25 hover:!bg-champagne/5"
@@ -600,10 +710,10 @@ function WorkspaceContent({ committee = false }: { committee?: boolean }) {
           </Button>
           <div className="flex items-center gap-3 border-t border-champagne/12 pt-4">
             <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-champagne/10 font-serif text-lg">
-              {data.user.name.slice(0, 1)}
+              {displayUser.name.slice(0, 1)}
             </span>
             <div className="min-w-0 flex-1">
-              <Text className="truncate text-[11px] text-ivory">{data.user.name}</Text>
+              <Text className="truncate text-[11px] text-ivory">{displayUser.name}</Text>
               <Text className="mt-1 text-[9px] text-champagne/80">
                 {committee ? 'Panitia MOKA' : 'Peserta MOKA'}
               </Text>
@@ -635,14 +745,16 @@ function WorkspaceContent({ committee = false }: { committee?: boolean }) {
             <Text className="text-xs font-medium">{currentLabel}</Text>
           </div>
           <div className="flex items-center gap-3 sm:gap-4">
-            <Button
-              variant="secondary"
-              onClick={() => switchRole(!committee)}
-              className="hidden !min-h-8 !gap-1.5 !px-3 !py-1.5 !text-[11px] sm:inline-flex"
-            >
-              <ArrowLeftRight size={13} />
-              {committee ? 'Lihat sisi Peserta' : 'Buka Ruang Panitia'}
-            </Button>
+            {!authLive && (
+              <Button
+                variant="secondary"
+                onClick={() => switchRole(!committee)}
+                className="hidden !min-h-8 !gap-1.5 !px-3 !py-1.5 !text-[11px] sm:inline-flex"
+              >
+                <ArrowLeftRight size={13} />
+                {committee ? 'Lihat sisi Peserta' : 'Buka Ruang Panitia'}
+              </Button>
+            )}
             <Text className="hidden text-[10px] text-muted md:block">
               Mojang Jajaka Kabupaten Bogor
             </Text>
@@ -653,7 +765,7 @@ function WorkspaceContent({ committee = false }: { committee?: boolean }) {
               onClick={() => !committee && navigate('profile')}
               className="!size-8 !min-h-8 !rounded-full !bg-brand/7 !p-0 !text-[11px] !font-semibold !text-brand"
             >
-              {data.user.name.slice(0, 1)}
+              {displayUser.name.slice(0, 1)}
             </Button>
           </div>
         </header>

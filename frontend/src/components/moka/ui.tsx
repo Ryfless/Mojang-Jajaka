@@ -23,6 +23,7 @@ import {
   Search,
   X,
 } from 'lucide-react'
+import { FIELD_LIMITS, sanitizeSafeTextInput } from '@/lib/input-guards'
 
 export function Button({
   variant = 'primary',
@@ -110,11 +111,16 @@ export function AppLink({
   )
 }
 
-export function Input({ className = '', ...props }: InputHTMLAttributes<HTMLInputElement>) {
+export function Input({
+  className = '',
+  invalid = false,
+  ...props
+}: InputHTMLAttributes<HTMLInputElement> & { invalid?: boolean }) {
   return (
     <input
       {...props}
-      className={`min-h-12 w-full rounded-lg border border-line bg-paper px-4 py-3 text-sm text-ink outline-none transition placeholder:text-muted focus:border-brand focus:ring-3 focus:ring-brand/8 disabled:bg-canvas disabled:text-muted ${className}`}
+      aria-invalid={invalid || props['aria-invalid'] || undefined}
+      className={`min-h-12 w-full rounded-lg border bg-paper px-4 py-3 text-sm text-ink outline-none transition placeholder:text-muted focus:ring-3 disabled:bg-canvas disabled:text-muted ${invalid ? 'border-danger focus:border-danger focus:ring-danger/12' : 'border-line focus:border-brand focus:ring-brand/8'} ${className}`}
     />
   )
 }
@@ -135,6 +141,7 @@ export function Select({
 }
 
 export function SearchableSelect({
+  id,
   value,
   onChange,
   options,
@@ -142,8 +149,11 @@ export function SearchableSelect({
   searchPlaceholder = 'Cari...',
   emptyText = 'Tidak ada pilihan yang cocok.',
   disabled = false,
+  invalid = false,
+  onBlur,
   ariaLabel,
 }: {
+  id?: string
   value: string
   onChange: (value: string) => void
   options: readonly string[]
@@ -151,6 +161,8 @@ export function SearchableSelect({
   searchPlaceholder?: string
   emptyText?: string
   disabled?: boolean
+  invalid?: boolean
+  onBlur?: () => void
   ariaLabel?: string
 }) {
   const [open, setOpen] = useState(false)
@@ -158,7 +170,12 @@ export function SearchableSelect({
   const [highlighted, setHighlighted] = useState(0)
   const containerRef = useRef<HTMLDivElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
+  const onBlurRef = useRef(onBlur)
   const listId = useId()
+
+  useEffect(() => {
+    onBlurRef.current = onBlur
+  }, [onBlur])
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -175,6 +192,7 @@ export function SearchableSelect({
       if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
         setOpen(false)
         setQuery('')
+        onBlurRef.current?.()
       }
     }
     document.addEventListener('mousedown', handlePointerDown)
@@ -188,6 +206,7 @@ export function SearchableSelect({
     onChange(next)
     setOpen(false)
     setQuery('')
+    onBlurRef.current?.()
   }
 
   const handleSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -207,25 +226,42 @@ export function SearchableSelect({
       event.preventDefault()
       setOpen(false)
       setQuery('')
+      onBlurRef.current?.()
     }
   }
 
   return (
-    <div ref={containerRef} className="relative">
+    <div
+      ref={containerRef}
+      className="relative"
+      onBlur={(e) => {
+        if (!open && !containerRef.current?.contains(e.relatedTarget as Node | null)) {
+          onBlurRef.current?.()
+        }
+      }}
+    >
       <button
+        id={id}
         type="button"
         disabled={disabled}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={listId}
         aria-label={ariaLabel}
+        aria-invalid={invalid || undefined}
         onClick={() => {
           if (disabled) return
-          setOpen((prev) => !prev)
-          setHighlighted(0)
-          setQuery('')
+          if (open) {
+            setOpen(false)
+            setQuery('')
+            onBlurRef.current?.()
+          } else {
+            setOpen(true)
+            setHighlighted(0)
+            setQuery('')
+          }
         }}
-        className="flex min-h-12 w-full items-center justify-between gap-2 rounded-lg border border-line bg-paper px-4 py-3 text-left text-sm text-ink outline-none transition focus:border-brand focus:ring-3 focus:ring-brand/8 disabled:cursor-not-allowed disabled:bg-canvas disabled:text-muted"
+        className={`flex min-h-12 w-full items-center justify-between gap-2 rounded-lg border bg-paper px-4 py-3 text-left text-sm text-ink outline-none transition focus:ring-3 disabled:cursor-not-allowed disabled:bg-canvas disabled:text-muted ${invalid ? 'border-danger focus:border-danger focus:ring-danger/12' : 'border-line focus:border-brand focus:ring-brand/8'}`}
       >
         <span className={`truncate ${value ? 'text-ink' : 'text-muted'}`}>
           {value || placeholder}
@@ -246,9 +282,10 @@ export function SearchableSelect({
             <input
               ref={searchRef}
               type="text"
+              maxLength={FIELD_LIMITS.SEARCH_MAX}
               value={query}
               onChange={(e) => {
-                setQuery(e.target.value)
+                setQuery(sanitizeSafeTextInput(e.target.value, FIELD_LIMITS.SEARCH_MAX))
                 setHighlighted(0)
               }}
               onKeyDown={handleSearchKeyDown}
@@ -293,12 +330,14 @@ export function SearchableSelect({
 
 export function Textarea({
   className = '',
+  invalid = false,
   ...props
-}: TextareaHTMLAttributes<HTMLTextAreaElement>) {
+}: TextareaHTMLAttributes<HTMLTextAreaElement> & { invalid?: boolean }) {
   return (
     <textarea
       {...props}
-      className={`min-h-28 w-full resize-y rounded-lg border border-line bg-paper px-4 py-3 text-sm leading-relaxed outline-none focus:border-brand focus:ring-3 focus:ring-brand/8 ${className}`}
+      aria-invalid={invalid || props['aria-invalid'] || undefined}
+      className={`min-h-28 w-full resize-y rounded-lg border bg-paper px-4 py-3 text-sm leading-relaxed outline-none focus:ring-3 ${invalid ? 'border-danger focus:border-danger focus:ring-danger/12' : 'border-line focus:border-brand focus:ring-brand/8'} ${className}`}
     />
   )
 }
@@ -307,11 +346,13 @@ export function Field({
   label,
   children,
   hint,
+  error,
   required,
 }: {
   label: string
   children: ReactNode
   hint?: string
+  error?: string
   required?: boolean
 }) {
   return (
@@ -321,7 +362,17 @@ export function Field({
         {required && <span className="ml-1 text-brand">*</span>}
       </span>
       {children}
-      {hint && <span className="text-xs font-normal leading-relaxed text-muted">{hint}</span>}
+      {error ? (
+        <span
+          role="alert"
+          className="flex items-start gap-1.5 text-xs font-normal leading-relaxed text-danger"
+        >
+          <AlertCircle size={14} className="mt-0.5 shrink-0" />
+          <span>{error}</span>
+        </span>
+      ) : (
+        hint && <span className="text-xs font-normal leading-relaxed text-muted">{hint}</span>
+      )}
     </label>
   )
 }

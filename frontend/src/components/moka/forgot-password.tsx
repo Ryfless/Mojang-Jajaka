@@ -19,7 +19,14 @@ import {
   RefreshCw,
   ShieldCheck,
 } from 'lucide-react'
+import {
+  FIELD_LIMITS,
+  PASSWORD_CHARS_REGEX,
+  sanitizeEmailInput,
+  sanitizePasswordInput,
+} from '@/lib/input-guards'
 import { applyThemeToDocument, resolveTheme } from '@/lib/theme'
+import { apiFetchPublicTheme, isModuleLive } from '@/services/moka-api-client'
 import { getCurrentSettings, mokaApi } from '@/services/moka-mock-service'
 import Assistant from './assistant'
 import { Alert, AppLink, Button, Field, Input, Modal, Text } from './ui'
@@ -31,9 +38,9 @@ type OtpRequestResponse = {
   maskedEmail: string
   expiresAt: string
   resendAvailableAt: string
-  simulatedOtp: string
-  accountMatched: boolean
-  accountRole: 'committee' | 'participant' | null
+  simulatedOtp?: string
+  accountMatched?: boolean
+  accountRole?: 'committee' | 'participant' | null
 }
 
 function formatClock(totalSeconds: number): string {
@@ -45,7 +52,9 @@ function formatClock(totalSeconds: number): string {
 
 export default function ForgotPasswordFlow() {
   const navigate = useNavigate()
-  const [settings] = useState(() => getCurrentSettings())
+  const authLive = isModuleLive('auth')
+  const publicLive = isModuleLive('public')
+  const [settings, setSettings] = useState(() => getCurrentSettings())
   const resolvedTheme = resolveTheme(settings.theme)
   const eventYear = resolvedTheme.eventYear || settings.eventYear || '2026'
 
@@ -78,6 +87,25 @@ export default function ForgotPasswordFlow() {
   }, [settings.theme])
 
   useEffect(() => {
+    if (!publicLive) return
+    let active = true
+    apiFetchPublicTheme()
+      .then((res) => {
+        if (!active || !res) return
+        setSettings((current) => ({
+          ...current,
+          ...(res.theme ? { theme: resolveTheme(res.theme) } : {}),
+          ...(res.eventYear ? { eventYear: res.eventYear } : {}),
+          ...(res.registrationNote !== undefined ? { registrationNote: res.registrationNote } : {}),
+        }))
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [publicLive])
+
+  useEffect(() => {
     if (step !== 'otp') return
     const interval = window.setInterval(() => {
       setNowMs(Date.now())
@@ -102,8 +130,9 @@ export default function ForgotPasswordFlow() {
     : 0
   const otpExpired = step === 'otp' && Boolean(expiresAt) && expirySecondsLeft <= 0
 
-  const hasMinLength = password.length >= 8
-  const hasLetterAndNumber = /[A-Za-z]/.test(password) && /\d/.test(password)
+  const hasMinLength = password.length >= FIELD_LIMITS.PASSWORD_MIN && password.length <= FIELD_LIMITS.PASSWORD_MAX
+  const hasAllowedChars = !password || PASSWORD_CHARS_REGEX.test(password)
+  const hasUpperLowerNumber = /[a-z]/.test(password) && /[A-Z]/.test(password) && /\d/.test(password)
   const passwordsMatch = Boolean(password) && password === confirmPassword
 
   const stepIndex =
@@ -112,8 +141,8 @@ export default function ForgotPasswordFlow() {
   function applyOtpPayload(res: OtpRequestResponse) {
     setEmail(res.email)
     setMaskedEmail(res.maskedEmail)
-    setSimulatedOtp(res.simulatedOtp)
-    setAccountMatched(res.accountMatched)
+    setSimulatedOtp(res.simulatedOtp || '')
+    setAccountMatched(Boolean(res.accountMatched))
     setExpiresAt(res.expiresAt)
     setResendAvailableAt(res.resendAvailableAt)
     setNowMs(Date.now())
@@ -381,12 +410,13 @@ export default function ForgotPasswordFlow() {
                       name="email"
                       type="email"
                       autoComplete="email"
+                      maxLength={FIELD_LIMITS.EMAIL_MAX}
                       value={email}
                       onChange={(e) => {
-                        setEmail(e.target.value)
+                        setEmail(sanitizeEmailInput(e.target.value))
                         if (error) setError('')
                       }}
-                      placeholder="nama@email.com (atau panitia@...)"
+                      placeholder={authLive ? 'nama@email.com' : 'nama@email.com (atau panitia@...)'}
                       className="!pl-11"
                     />
                   </span>
@@ -482,33 +512,35 @@ export default function ForgotPasswordFlow() {
                   </div>
                 </div>
 
-                <div className="rounded-lg border border-gold/40 bg-canvas/55 p-3.5 text-xs">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-ink">
-                      <ShieldCheck size={14} className="text-brand" />
-                      Mode Simulasi Frontend
-                    </span>
-                    <span className="text-[10px] text-muted">
-                      {accountMatched ? 'Akun terdaftar' : 'Simulasi email'}
-                    </span>
-                  </div>
-                  <div className="mt-2.5 flex items-center justify-between gap-3 rounded-md border border-line bg-paper px-3 py-2">
-                    <div>
-                      <span className="block text-[10px] text-muted">Kode OTP aktif</span>
-                      <span className="font-sans text-base font-semibold tracking-[0.22em] tabular-nums text-ink">
-                        {simulatedOtp}
+                {!authLive && simulatedOtp && (
+                  <div className="rounded-lg border border-gold/40 bg-canvas/55 p-3.5 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-ink">
+                        <ShieldCheck size={14} className="text-brand" />
+                        Mode Simulasi Frontend
+                      </span>
+                      <span className="text-[10px] text-muted">
+                        {accountMatched ? 'Akun terdaftar' : 'Simulasi email'}
                       </span>
                     </div>
-                    <Button
-                      variant="secondary"
-                      className="!min-h-8 !gap-1.5 !px-2.5 !py-1 !text-[11px]"
-                      onClick={() => void copySimulatedOtp()}
-                    >
-                      {copied ? <Check size={13} className="text-success" /> : <Copy size={13} />}
-                      {copied ? 'Tersalin' : 'Salin kode'}
-                    </Button>
+                    <div className="mt-2.5 flex items-center justify-between gap-3 rounded-md border border-line bg-paper px-3 py-2">
+                      <div>
+                        <span className="block text-[10px] text-muted">Kode OTP aktif</span>
+                        <span className="font-sans text-base font-semibold tracking-[0.22em] tabular-nums text-ink">
+                          {simulatedOtp}
+                        </span>
+                      </div>
+                      <Button
+                        variant="secondary"
+                        className="!min-h-8 !gap-1.5 !px-2.5 !py-1 !text-[11px]"
+                        onClick={() => void copySimulatedOtp()}
+                      >
+                        {copied ? <Check size={13} className="text-success" /> : <Copy size={13} />}
+                        {copied ? 'Tersalin' : 'Salin kode'}
+                      </Button>
+                    </div>
                   </div>
-                </div>
+                )}
 
                 <Button
                   type="submit"
@@ -552,11 +584,11 @@ export default function ForgotPasswordFlow() {
                       autoComplete="new-password"
                       value={password}
                       onChange={(e) => {
-                        setPassword(e.target.value)
+                        setPassword(sanitizePasswordInput(e.target.value))
                         if (error) setError('')
                       }}
-                      placeholder="Minimal 8 karakter"
-                      maxLength={200}
+                      placeholder="8–50 karakter"
+                      maxLength={FIELD_LIMITS.PASSWORD_MAX}
                       className="!px-11"
                     />
                     <Button
@@ -585,11 +617,11 @@ export default function ForgotPasswordFlow() {
                       autoComplete="new-password"
                       value={confirmPassword}
                       onChange={(e) => {
-                        setConfirmPassword(e.target.value)
+                        setConfirmPassword(sanitizePasswordInput(e.target.value))
                         if (error) setError('')
                       }}
                       placeholder="Ulangi kata sandi baru"
-                      maxLength={200}
+                      maxLength={FIELD_LIMITS.PASSWORD_MAX}
                       className="!px-11"
                     />
                     <Button
@@ -609,8 +641,9 @@ export default function ForgotPasswordFlow() {
 
                 <ul className="space-y-1.5 rounded-lg border border-line bg-canvas/35 px-3.5 py-3 text-[11px]">
                   {[
-                    { ok: hasMinLength, label: 'Minimal 8 karakter' },
-                    { ok: hasLetterAndNumber, label: 'Mengandung kombinasi huruf dan angka' },
+                    { ok: hasMinLength, label: '8–50 karakter tanpa spasi' },
+                    { ok: hasUpperLowerNumber, label: 'Mengandung huruf besar, huruf kecil, dan angka' },
+                    { ok: hasAllowedChars, label: 'Hanya simbol aman (!@#%^*_-+=.?)' },
                     { ok: passwordsMatch, label: 'Konfirmasi kata sandi cocok' },
                   ].map((rule) => (
                     <li
@@ -699,8 +732,12 @@ export default function ForgotPasswordFlow() {
       >
         <Text className="text-sm leading-7 text-muted">
           {info === 'privacy'
-            ? 'Seluruh data dan sesi OTP pada prototipe ini hanya disimpan sementara di browser Anda (localStorage) untuk keperluan simulasi frontend tanpa koneksi ke database server.'
-            : 'Pada halaman ini Anda dapat menguji alur pemulihan kata sandi dengan kode OTP 6 digit simulasi yang ditampilkan langsung pada panel Mode Simulasi Frontend.'}
+            ? authLive
+              ? 'Permintaan pemulihan kata sandi diamankan menggunakan kode verifikasi sekali pakai (OTP) yang dikirim ke email terdaftar dan memiliki batas waktu berlaku.'
+              : 'Seluruh data dan sesi OTP pada prototipe ini hanya disimpan sementara di browser Anda (localStorage) untuk keperluan simulasi frontend tanpa koneksi ke database server.'
+            : authLive
+              ? 'Masukkan alamat email yang terdaftar dan sudah terverifikasi untuk menerima 6 digit kode OTP. Periksa juga folder spam/promosi bila email belum terlihat dalam beberapa saat.'
+              : 'Pada halaman ini Anda dapat menguji alur pemulihan kata sandi dengan kode OTP 6 digit simulasi yang ditampilkan langsung pada panel Mode Simulasi Frontend.'}
         </Text>
         <Button className="mt-6 w-full" onClick={() => setInfo('')}>
           Mengerti

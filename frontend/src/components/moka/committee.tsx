@@ -1,21 +1,30 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   ArrowLeft,
   ArrowRight,
   CalendarDays,
+  CheckCircle2,
   ChevronRight,
   ClipboardCheck,
   Eye,
+  EyeOff,
   FileText,
+  Maximize2,
   Pencil,
   Plus,
   ShieldCheck,
   Users,
   XCircle,
 } from 'lucide-react'
+import {
+  FIELD_LIMITS,
+  sanitizeSafeTextInput,
+  sanitizeUrlInput,
+} from '@/lib/input-guards'
 import { documentStatusLabels, statusLabels, uploadDocumentTypes } from '@/lib/moka'
 import { documentReviewState } from '@/lib/moka-review'
 import { initialDirectoryState } from '@/lib/participant-directory'
+import { apiVerifyPhysicalDocument, isModuleLive } from '@/services/moka-api-client'
 import { mokaApi } from '@/services/moka-mock-service'
 import type { Application, Interview, MokaDocument } from '@/types/moka'
 import {
@@ -34,7 +43,7 @@ import {
 } from './ui'
 import { PageTitle, ScheduleCard } from './participant'
 import { dateLabel, ownerID, type SharedProps } from './types'
-import FilePreview from './file-preview'
+import { EmbeddedDocumentViewer } from './file-preview'
 import PolicySettings from './policy-settings'
 import ThemeSettings from './theme-settings'
 import ParticipantDirectory from './participant-directory'
@@ -43,8 +52,157 @@ import ReviewMetadata from './review-metadata'
 import AICVSimulation from './ai-cv-simulation'
 import ActiveSchedule from './active-schedule'
 import CommitteeReports from './committee-reports'
+import { AnnouncementBroadcast, DataRetentionPanel, TimelineManager } from './committee-ops'
 
 type Confirmation = { title: string; description: string; action: () => Promise<void> }
+
+function CommitteeDocumentCard({
+  type,
+  doc,
+  data,
+  isExpanded,
+  isClosing,
+  physicalLive,
+  verifyingPhysical,
+  onToggle,
+  onClose,
+  onTogglePhysical,
+}: {
+  type: (typeof uploadDocumentTypes)[number]
+  doc?: MokaDocument
+  data: SharedProps['data']
+  isExpanded: boolean
+  isClosing: boolean
+  physicalLive: boolean
+  verifyingPhysical: boolean
+  onToggle: (doc: MokaDocument) => void
+  onClose: () => void
+  onTogglePhysical: (doc: MokaDocument) => void
+}) {
+  const [fullscreen, setFullscreen] = useState(false)
+  const cardId = `committee-doc-card-${doc?.id || type.key}`
+  const showViewer = Boolean(doc && (isExpanded || isClosing))
+
+  return (
+    <div id={cardId} className="scroll-mt-24">
+      <Panel
+        className={`transition-[border-color,box-shadow] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+          isExpanded ? '!border-brand/40 shadow-md' : ''
+        }`}
+      >
+        <div className="mb-3 flex items-center justify-between gap-3">
+          <Text as="h3" className="text-sm font-semibold">
+            {type.name}
+          </Text>
+          <Text
+            className={`text-xs font-medium ${
+              doc?.reviewStatus === 'received'
+                ? 'text-success'
+                : doc
+                  ? 'text-gold-dark'
+                  : 'text-muted'
+            }`}
+          >
+            {doc ? documentStatusLabels[doc.reviewStatus || 'uploaded'] : 'Belum diunggah'}
+          </Text>
+        </div>
+        {doc ? (
+          <>
+            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs text-muted">
+              <Text className="break-all">{doc.originalName || doc.filename}</Text>
+              {doc.filesize ? (
+                <Text className="shrink-0 text-[11px] text-muted/80">
+                  · {(doc.filesize / 1024).toFixed(1)} KB
+                </Text>
+              ) : null}
+            </div>
+            <div className="mt-4 flex flex-wrap items-center gap-2">
+              {isExpanded ? (
+                <Button
+                  variant="secondary"
+                  className="!min-h-8 !border-brand/30 !bg-brand/8 !px-3 !py-2 !text-xs !text-brand hover:!bg-brand/14"
+                  onClick={() => {
+                    setFullscreen(false)
+                    onClose()
+                  }}
+                >
+                  <EyeOff size={14} />
+                  Tutup tinjauan
+                </Button>
+              ) : (
+                <Button
+                  variant="secondary"
+                  className="!min-h-8 !px-3 !py-2 !text-xs"
+                  onClick={() => onToggle(doc)}
+                >
+                  <Eye size={14} />
+                  Tinjau
+                </Button>
+              )}
+              {isExpanded && (
+                <Button
+                  variant="secondary"
+                  className="!min-h-8 !gap-1.5 !px-3 !py-2 !text-xs"
+                  onClick={() => setFullscreen(true)}
+                >
+                  <Maximize2 size={13} />
+                  Fullscreen
+                </Button>
+              )}
+              {physicalLive &&
+                (doc.physicalVerified ? (
+                  <Button
+                    variant="ghost"
+                    busy={verifyingPhysical}
+                    className="!min-h-8 !gap-1.5 !border !border-success/35 !bg-success/8 !px-3 !py-2 !text-xs !text-success hover:!bg-success/14"
+                    onClick={() => onTogglePhysical(doc)}
+                  >
+                    <CheckCircle2 size={14} />
+                    Berkas fisik diterima
+                  </Button>
+                ) : (
+                  <Button
+                    variant="ghost"
+                    busy={verifyingPhysical}
+                    className="!min-h-8 !gap-1.5 !border !border-line !px-3 !py-2 !text-xs !text-muted hover:!border-brand/35 hover:!text-ink"
+                    onClick={() => onTogglePhysical(doc)}
+                  >
+                    <ClipboardCheck size={14} />
+                    Tandai fisik diterima
+                  </Button>
+                ))}
+            </div>
+            <div
+              aria-hidden={!isExpanded}
+              className={`grid transition-[grid-template-rows,opacity,margin] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                isExpanded
+                  ? 'mt-5 grid-rows-[1fr] opacity-100'
+                  : 'pointer-events-none mt-0 grid-rows-[0fr] opacity-0'
+              }`}
+            >
+              <div className="min-h-0 overflow-hidden">
+                {showViewer && (
+                  <div className="border-t border-line/70 pt-4">
+                    <EmbeddedDocumentViewer
+                      document={doc}
+                      fullscreen={isExpanded && fullscreen}
+                      onCloseFullscreen={() => setFullscreen(false)}
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
+            <ReviewMetadata document={doc} data={data} />
+          </>
+        ) : (
+          <Text className="text-xs leading-6 text-muted">
+            {type.required ? 'Dokumen wajib belum tersedia.' : 'Dokumen ini bersifat opsional.'}
+          </Text>
+        )}
+      </Panel>
+    </div>
+  )
+}
 
 function ParticipantTable({
   items,
@@ -135,14 +293,23 @@ function ParticipantTable({
 }
 
 export default function CommitteeViews({ data, page, navigate, refresh, notify }: SharedProps) {
+  const committeeLive = isModuleLive('committee')
   const [directory, setDirectory] = useState(initialDirectoryState)
-  const [scheduleTab, setScheduleTab] = useState<'interviews' | 'policy'>('interviews')
+  const [scheduleTab, setScheduleTab] = useState<
+    'interviews' | 'timeline' | 'policy' | 'announcements'
+  >('interviews')
+  const [settingsTab, setSettingsTab] = useState<'theme' | 'retention'>('theme')
+  const [verifyingPhysicalId, setVerifyingPhysicalId] = useState<string | null>(null)
   const [selected, setSelected] = useState<string | null>(null)
   const [tab, setTab] = useState('data')
   const [decision, setDecision] = useState<'accepted' | 'rejected'>('accepted')
   const [requirementsConfirmed, setRequirementsConfirmed] = useState(false)
   const [note, setNote] = useState('')
   const [inspectedDocId, setInspectedDocId] = useState<string | null>(null)
+  const [closingDocId, setClosingDocId] = useState<string | null>(null)
+  const closeTimerRef = useRef<number | null>(null)
+  const scrollTimerRef = useRef<number | null>(null)
+  const reviewingIdsRef = useRef<Set<string>>(new Set())
   const [confirm, setConfirm] = useState<Confirmation | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -157,7 +324,28 @@ export default function CommitteeViews({ data, page, navigate, refresh, notify }
   const [schedulePreview, setSchedulePreview] = useState(false)
   const app = data.applications.find((item) => item.id === selected)
   const docs = app ? data.documents.filter((doc) => ownerID(doc.owner) === ownerID(app.owner)) : []
-  const inspectedDoc = inspectedDocId ? docs.find((doc) => doc.id === inspectedDocId) : undefined
+
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current !== null) window.clearTimeout(closeTimerRef.current)
+      if (scrollTimerRef.current !== null) window.clearTimeout(scrollTimerRef.current)
+    }
+  }, [])
+
+  const selectInspectedDoc = (nextId: string | null) => {
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current)
+      closeTimerRef.current = null
+    }
+    if (inspectedDocId && inspectedDocId !== nextId) {
+      setClosingDocId(inspectedDocId)
+      closeTimerRef.current = window.setTimeout(() => {
+        setClosingDocId(null)
+        closeTimerRef.current = null
+      }, 320)
+    }
+    setInspectedDocId(nextId)
+  }
   const counts = {
     total: data.totalApplications,
     pending: data.applications.filter((item) => item.status === 'pending').length,
@@ -184,7 +372,7 @@ export default function CommitteeViews({ data, page, navigate, refresh, notify }
 
   const openDetail = (item: Application) => {
     setSelected(item.id)
-    setInspectedDocId(null)
+    selectInspectedDoc(null)
     setTab('data')
     setNote(item.reviewNote || '')
     setRequirementsConfirmed(item.requirementsConfirmed || false)
@@ -195,15 +383,39 @@ export default function CommitteeViews({ data, page, navigate, refresh, notify }
 
   const reviewState = documentReviewState(docs)
 
+  const scrollCardIntoView = (docId: string, delay: number) => {
+    if (scrollTimerRef.current !== null) {
+      window.clearTimeout(scrollTimerRef.current)
+      scrollTimerRef.current = null
+    }
+    scrollTimerRef.current = window.setTimeout(() => {
+      const el = document.getElementById(`committee-doc-card-${docId}`)
+      if (el) {
+        const rect = el.getBoundingClientRect()
+        if (rect.top < 88 || rect.top > window.innerHeight * 0.38) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+        }
+      }
+      scrollTimerRef.current = null
+    }, delay)
+  }
+
   async function inspectDocument(doc: MokaDocument) {
-    setInspectedDocId(doc.id)
-    requestAnimationFrame(() =>
-      document
-        .getElementById('committee-document-preview')
-        ?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
-    )
-    if (doc.reviewStatus === 'received') return
-    setBusy(true)
+    if (inspectedDocId === doc.id) {
+      selectInspectedDoc(null)
+      return
+    }
+    const prevIdx = inspectedDocId
+      ? uploadDocumentTypes.findIndex((t) => docs.find((d) => d.kind === t.key)?.id === inspectedDocId)
+      : -1
+    const nextIdx = uploadDocumentTypes.findIndex((t) => t.key === doc.kind)
+    const delay = prevIdx !== -1 && prevIdx < nextIdx ? 270 : 40
+
+    selectInspectedDoc(doc.id)
+    scrollCardIntoView(doc.id, delay)
+
+    if (doc.reviewStatus === 'received' || reviewingIdsRef.current.has(doc.id)) return
+    reviewingIdsRef.current.add(doc.id)
     setError('')
     try {
       await mokaApi('review-document', { id: doc.id, status: 'received' }, 'committee')
@@ -212,7 +424,27 @@ export default function CommitteeViews({ data, page, navigate, refresh, notify }
     } catch (e) {
       setError((e as Error).message)
     } finally {
-      setBusy(false)
+      reviewingIdsRef.current.delete(doc.id)
+    }
+  }
+
+  async function togglePhysicalVerify(doc: MokaDocument) {
+    if (!committeeLive || verifyingPhysicalId) return
+    setVerifyingPhysicalId(doc.id)
+    setError('')
+    try {
+      const nextVerified = !doc.physicalVerified
+      await apiVerifyPhysicalDocument(doc.id, nextVerified)
+      await refresh()
+      notify(
+        nextVerified
+          ? 'Berkas fisik ditandai sudah diterima.'
+          : 'Verifikasi berkas fisik dibatalkan.',
+      )
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setVerifyingPhysicalId(null)
     }
   }
 
@@ -248,10 +480,45 @@ export default function CommitteeViews({ data, page, navigate, refresh, notify }
     return (
       <>
         <PageTitle
-          title="Pengaturan tema & identitas"
-          description="Sesuaikan palet warna keseluruhan website, logo aplikasi, dan gambar cover halaman masuk/daftar sesuai kebutuhan acara."
+          title={
+            settingsTab === 'retention'
+              ? 'Privasi & retensi data'
+              : 'Pengaturan tema & identitas'
+          }
+          description={
+            settingsTab === 'retention'
+              ? 'Kelola siklus retensi dan anonimisasi data pribadi peserta pasca-seleksi sesuai ketentuan UU PDP.'
+              : 'Sesuaikan palet warna keseluruhan website, logo aplikasi, dan gambar cover halaman masuk/daftar sesuai kebutuhan acara.'
+          }
         />
-        <ThemeSettings data={data} refresh={refresh} notify={notify} />
+        <div
+          role="tablist"
+          aria-label="Pengaturan sistem"
+          className="mb-6 flex flex-wrap gap-1 border-b border-line"
+        >
+          {(
+            [
+              ['theme', 'Tema & identitas'],
+              ['retention', 'Privasi & retensi data (UU PDP)'],
+            ] as const
+          ).map(([key, label]) => (
+            <Button
+              key={key}
+              role="tab"
+              aria-selected={settingsTab === key}
+              variant="ghost"
+              className={`!rounded-none !border-x-0 !border-t-0 !border-b-2 !px-4 !text-xs ${settingsTab === key ? '!border-brand' : '!border-transparent !text-muted'}`}
+              onClick={() => setSettingsTab(key)}
+            >
+              {label}
+            </Button>
+          ))}
+        </div>
+        {settingsTab === 'retention' ? (
+          <DataRetentionPanel refresh={refresh} notify={notify} />
+        ) : (
+          <ThemeSettings data={data} refresh={refresh} notify={notify} />
+        )}
       </>
     )
 
@@ -387,9 +654,21 @@ export default function CommitteeViews({ data, page, navigate, refresh, notify }
               className="!px-0 !text-xs"
               onClick={() => {
                 setSelected(null)
+                const pendingApps = data.applications.filter((item) => item.status === 'pending')
+                const hasCurrentPending = pendingApps.some(
+                  (item) => item.category === directory.category,
+                )
+                const nextCategory = hasCurrentPending
+                  ? directory.category
+                  : pendingApps.some((item) => item.category === 'Jajaka')
+                    ? 'Jajaka'
+                    : pendingApps.some((item) => item.category === 'Mojang')
+                      ? 'Mojang'
+                      : directory.category
                 setDirectory((current) => ({
                   ...current,
                   group: 'all',
+                  category: nextCategory,
                   status: 'pending',
                   page: 1,
                 }))
@@ -509,74 +788,39 @@ export default function CommitteeViews({ data, page, navigate, refresh, notify }
             )}
             {tab === 'documents' && (
               <>
-                {inspectedDoc && (
-                  <div id="committee-document-preview" className="scroll-mt-24">
-                    <FilePreview
-                      inline
-                      document={inspectedDoc}
-                      onClose={() => setInspectedDocId(null)}
-                    />
-                  </div>
-                )}
                 {uploadDocumentTypes.map((type) => {
                   const doc = docs.find((item) => item.kind === type.key)
                   return (
-                    <Panel key={type.key}>
-                      <div className="mb-4 flex items-center justify-between gap-3">
-                        <Text as="h3" className="text-sm font-semibold">
-                          {type.name}
-                        </Text>
-                        <Text
-                          className={`text-xs font-medium ${
-                            doc?.reviewStatus === 'received'
-                              ? 'text-success'
-                              : doc
-                                ? 'text-gold-dark'
-                                : 'text-muted'
-                          }`}
-                        >
-                          {doc
-                            ? documentStatusLabels[doc.reviewStatus || 'uploaded']
-                            : 'Belum diunggah'}
-                        </Text>
-                      </div>
-                      {doc ? (
-                        <>
-                          <Text className="break-all text-xs text-muted">
-                            {doc.originalName || doc.filename}
-                          </Text>
-                          <div className="mt-4 flex flex-wrap gap-2">
-                            <Button
-                              variant="secondary"
-                              disabled={busy}
-                              className="!min-h-8 !px-3 !py-2 !text-xs"
-                              onClick={() => void inspectDocument(doc)}
-                            >
-                              <Eye size={14} />
-                              Tinjau
-                            </Button>
-                          </div>
-                          <ReviewMetadata document={doc} data={data} />
-                        </>
-                      ) : (
-                        <Text className="text-xs leading-6 text-muted">
-                          {type.required
-                            ? 'Dokumen wajib belum tersedia.'
-                            : 'Dokumen ini bersifat opsional.'}
-                        </Text>
-                      )}
-                    </Panel>
+                    <CommitteeDocumentCard
+                      key={type.key}
+                      type={type}
+                      doc={doc}
+                      data={data}
+                      isExpanded={Boolean(doc && inspectedDocId === doc.id)}
+                      isClosing={Boolean(doc && closingDocId === doc.id)}
+                      physicalLive={committeeLive}
+                      verifyingPhysical={Boolean(doc && verifyingPhysicalId === doc.id)}
+                      onToggle={(target) => void inspectDocument(target)}
+                      onClose={() => selectInspectedDoc(null)}
+                      onTogglePhysical={(target) => void togglePhysicalVerify(target)}
+                    />
                   )
                 })}
               </>
             )}
             {tab === 'ai' && (
               <AICVSimulation
+                applicationId={app.id}
                 hasCV={docs.some((doc) => doc.kind === 'cv')}
                 onViewCV={() => {
                   setTab('documents')
                   const cv = docs.find((doc) => doc.kind === 'cv')
-                  if (cv) void inspectDocument(cv)
+                  if (!cv) return
+                  if (inspectedDocId !== cv.id) {
+                    void inspectDocument(cv)
+                  } else {
+                    scrollCardIntoView(cv.id, 60)
+                  }
                 }}
               />
             )}
@@ -629,11 +873,19 @@ export default function CommitteeViews({ data, page, navigate, refresh, notify }
               )}
               <Field
                 label={`Catatan untuk peserta${decision === 'rejected' ? ' (wajib)' : ''}`}
+                hint={`Maksimal ${FIELD_LIMITS.NOTE_MAX} karakter.`}
               >
                 <Textarea
+                  maxLength={FIELD_LIMITS.NOTE_MAX}
                   placeholder="Berikan catatan yang spesifik dan mudah dipahami."
                   value={note}
-                  onChange={(e) => setNote(e.target.value)}
+                  onChange={(e) =>
+                    setNote(
+                      sanitizeSafeTextInput(e.target.value, FIELD_LIMITS.NOTE_MAX, {
+                        multiline: true,
+                      }),
+                    )
+                  }
                 />
               </Field>
               <Button
@@ -740,7 +992,7 @@ export default function CommitteeViews({ data, page, navigate, refresh, notify }
         setSchedulePreview(false)
       },
       published
-        ? 'Jadwal interview berhasil dipublikasikan.'
+        ? 'Jadwal wawancara berhasil dipublikasikan.'
         : 'Draft jadwal disimpan.',
     )
   }
@@ -753,8 +1005,10 @@ export default function CommitteeViews({ data, page, navigate, refresh, notify }
     >
       {(
         [
-          ['interviews', 'Jadwal interview'],
-          ['policy', 'Jadwal hasil & batas pendaftaran'],
+          ['interviews', 'Jadwal wawancara'],
+          ['timeline', 'Tahapan kegiatan'],
+          ['policy', 'Jadwal hasil & kontak'],
+          ['announcements', 'Pengumuman email'],
         ] as const
       ).map(([key, label]) => (
         <Button
@@ -776,13 +1030,21 @@ export default function CommitteeViews({ data, page, navigate, refresh, notify }
       <PageTitle
         title={
           scheduleTab === 'policy'
-            ? 'Jadwal hasil & batas pendaftaran'
-            : 'Jadwal interview'
+            ? 'Jadwal hasil, batas pendaftaran & kontak'
+            : scheduleTab === 'timeline'
+              ? 'Tahapan kegiatan seleksi'
+              : scheduleTab === 'announcements'
+                ? 'Pengumuman email massal'
+                : 'Jadwal wawancara'
         }
         description={
           scheduleTab === 'policy'
-            ? 'Tetapkan batas akhir registrasi peserta serta waktu pembukaan hasil seleksi akhir. Waktu ditampilkan dalam WIB.'
-            : 'Jadwal interview ditujukan bagi peserta yang telah dinyatakan lolos administrasi. Tidak ada fitur penilaian wawancara.'
+            ? 'Tetapkan batas akhir registrasi, waktu pembukaan hasil seleksi (WIB), tautan grup WA, ketentuan kehadiran, serta kontak panitia.'
+            : scheduleTab === 'timeline'
+              ? 'Atur urutan dan jadwal tahapan seleksi yang ditampilkan pada portal peserta.'
+              : scheduleTab === 'announcements'
+                ? 'Publikasikan pengumuman resmi dan kirim notifikasi email otomatis kepada peserta terkait.'
+                : 'Jadwal wawancara ditujukan bagi peserta yang telah dinyatakan lolos administrasi. Tidak ada fitur penilaian wawancara.'
         }
       >
         {scheduleTab === 'interviews' && (
@@ -795,10 +1057,14 @@ export default function CommitteeViews({ data, page, navigate, refresh, notify }
       {scheduleTabs}
       {scheduleTab === 'policy' ? (
         <PolicySettings data={data} refresh={refresh} notify={notify} />
+      ) : scheduleTab === 'timeline' ? (
+        <TimelineManager data={data} refresh={refresh} notify={notify} />
+      ) : scheduleTab === 'announcements' ? (
+        <AnnouncementBroadcast data={data} refresh={refresh} notify={notify} />
       ) : (
         <>
           <Alert className="mb-6 !text-xs">
-            Jadwal interview berlaku umum bagi seluruh peserta yang lolos administrasi. Peserta baru
+            Jadwal wawancara berlaku umum bagi seluruh peserta yang lolos administrasi. Peserta baru
             dapat melihat jadwal setelah waktu pembukaan hasil tiba. Waktu ditampilkan dalam WIB
             (UTC+7).
           </Alert>
@@ -806,7 +1072,7 @@ export default function CommitteeViews({ data, page, navigate, refresh, notify }
             <Panel>
               <Empty
                 icon={<CalendarDays size={25} />}
-                title="Belum ada jadwal interview"
+                title="Belum ada jadwal wawancara"
                 description="Buat draft jadwal, periksa tanggal dan lokasi, lalu publikasikan kepada seluruh peserta yang lolos administrasi."
               >
                 <Button onClick={() => editSchedule()}>
@@ -835,7 +1101,7 @@ export default function CommitteeViews({ data, page, navigate, refresh, notify }
                         className="!min-h-8 !px-2 !text-xs !text-danger"
                         onClick={() =>
                           setConfirm({
-                            title: 'Batalkan jadwal interview?',
+                            title: 'Batalkan jadwal wawancara?',
                             description:
                               'Jadwal ini tidak akan lagi ditampilkan kepada peserta. Konfirmasikan perubahan melalui kanal resmi panitia bila diperlukan.',
                             action: async () => {
@@ -843,6 +1109,7 @@ export default function CommitteeViews({ data, page, navigate, refresh, notify }
                                 'schedule',
                                 {
                                   ...item,
+                                  status: 'cancelled',
                                   cancelled: true,
                                 },
                                 'committee',
@@ -866,8 +1133,8 @@ export default function CommitteeViews({ data, page, navigate, refresh, notify }
               schedulePreview
                 ? 'Konfirmasi publikasi jadwal'
                 : schedule.id
-                  ? 'Ubah jadwal interview'
-                  : 'Buat jadwal interview'
+                  ? 'Ubah jadwal wawancara'
+                  : 'Buat jadwal wawancara'
             }
             wide
           >
@@ -907,25 +1174,45 @@ export default function CommitteeViews({ data, page, navigate, refresh, notify }
                 onChange={(e) => setSchedule({ ...schedule, date: e.target.value })}
               />
             </Field>
-            <Field label="Lokasi interview" required>
+            <Field label="Lokasi wawancara" required hint={`Maksimal ${FIELD_LIMITS.LOCATION_MAX} karakter.`}>
               <Input
                 value={schedule.location}
-                onChange={(e) => setSchedule({ ...schedule, location: e.target.value })}
+                maxLength={FIELD_LIMITS.LOCATION_MAX}
+                onChange={(e) =>
+                  setSchedule({
+                    ...schedule,
+                    location: sanitizeSafeTextInput(e.target.value, FIELD_LIMITS.LOCATION_MAX),
+                  })
+                }
                 placeholder="Isi lokasi resmi yang telah dikonfirmasi"
               />
             </Field>
-            <Field label="Tautan dari panitia (opsional)">
+            <Field label="Tautan dari panitia (opsional)" hint={`Maksimal ${FIELD_LIMITS.URL_MAX} karakter.`}>
               <Input
                 type="url"
                 value={schedule.link}
-                onChange={(e) => setSchedule({ ...schedule, link: e.target.value })}
+                maxLength={FIELD_LIMITS.URL_MAX}
+                onChange={(e) =>
+                  setSchedule({
+                    ...schedule,
+                    link: sanitizeUrlInput(e.target.value, FIELD_LIMITS.URL_MAX),
+                  })
+                }
                 placeholder="https://"
               />
             </Field>
-            <Field label="Catatan / berkas yang perlu dibawa">
+            <Field label="Catatan / berkas yang perlu dibawa" hint={`Maksimal ${FIELD_LIMITS.NOTE_MAX} karakter.`}>
               <Textarea
                 value={schedule.note}
-                onChange={(e) => setSchedule({ ...schedule, note: e.target.value })}
+                maxLength={FIELD_LIMITS.NOTE_MAX}
+                onChange={(e) =>
+                  setSchedule({
+                    ...schedule,
+                    note: sanitizeSafeTextInput(e.target.value, FIELD_LIMITS.NOTE_MAX, {
+                      multiline: true,
+                    }),
+                  })
+                }
                 placeholder="Hanya cantumkan instruksi yang sudah dikonfirmasi."
               />
             </Field>

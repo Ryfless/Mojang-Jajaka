@@ -1,5 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, Eye, ImagePlus, Palette, RotateCcw, Upload } from 'lucide-react'
+import {
+  FIELD_LIMITS,
+  sanitizeDigitsInput,
+  sanitizeSafeTextInput,
+} from '@/lib/input-guards'
 import { DEFAULT_THEME, THEME_PRESETS, applyThemeToDocument, resolveTheme } from '@/lib/theme'
 import { mokaApi, processBrandingImage } from '@/services/moka-mock-service'
 import type { ThemePreferences } from '@/types/moka'
@@ -360,21 +365,31 @@ function ThemeSettingsForm({
           Identitas & catatan periode
         </Text>
         <div className="grid gap-5 md:grid-cols-[180px_1fr]">
-          <Field label="Tahun penyelenggaraan">
+          <Field label="Tahun penyelenggaraan" hint={`${FIELD_LIMITS.THEME_YEAR_MIN}–${FIELD_LIMITS.THEME_YEAR_MAX}`}>
             <Input
+              inputMode="numeric"
               value={draft.eventYear}
-              maxLength={16}
+              maxLength={4}
               placeholder="2026"
-              onChange={(e) => applyDraft({ eventYear: e.target.value })}
+              onChange={(e) => applyDraft({ eventYear: sanitizeDigitsInput(e.target.value, 4) })}
             />
           </Field>
-          <Field label="Catatan periode pendaftaran (tampil di dashboard peserta)">
+          <Field
+            label="Catatan periode pendaftaran (tampil di dashboard peserta)"
+            hint={`Maksimal ${FIELD_LIMITS.THEME_NOTE_MAX} karakter.`}
+          >
             <Textarea
               className="!min-h-20"
               value={registrationNote}
-              maxLength={500}
+              maxLength={FIELD_LIMITS.THEME_NOTE_MAX}
               placeholder="Contoh: Periode Pendaftaran MOKA Kabupaten Bogor 2026."
-              onChange={(e) => setRegistrationNote(e.target.value)}
+              onChange={(e) =>
+                setRegistrationNote(
+                  sanitizeSafeTextInput(e.target.value, FIELD_LIMITS.THEME_NOTE_MAX, {
+                    multiline: true,
+                  }),
+                )
+              }
             />
           </Field>
         </div>
